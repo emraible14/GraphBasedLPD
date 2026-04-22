@@ -1,0 +1,101 @@
+import array_api_compat.numpy as xp
+import torch
+import odl
+from einops import rearrange
+from torchvision.transforms import functional as F
+import numpy as np
+import math
+
+import matplotlib.pyplot as plt
+
+from parallelproj import (
+    RegularPolygonPETLORDescriptor,
+    RegularPolygonPETProjector,
+    RegularPolygonPETScannerGeometry,
+    SinogramSpatialAxisOrder,
+)
+
+class Scanner:
+
+    # just some default param values based on examples in parallelproj
+    IMG_WIDTH: int = 40
+    IMG_HEIGHT: int = 40
+    IMG_DEPTH: int = 8
+
+    RADIUS: float = 65.0
+    NUM_SIDES: int = 12
+    NUM_LOR_ENDPOINTS_PER_SIDE: int = 15
+    LOR_SPACING: float = 2.3
+    DISTANCE_BETWEEN_RINGS: float = 10
+    NUM_RINGS: int = 5
+    SYMMETRY_AXIS: int = 1
+
+    # LOR parameters
+    RADIAL_TRIM: int = 10
+    MAX_RING_DIFFERENCE: int = 2
+
+    # Projection parameters
+    IMG_SHAPE: tuple = (IMG_WIDTH, IMG_DEPTH, IMG_HEIGHT)
+    VOXEL_SIZE: tuple = (2.0, 2.0, 2.0)
+
+    def __init__(self, device: torch.device):
+        self.scanner = RegularPolygonPETScannerGeometry(
+            xp,
+            str(device),
+            radius=self.RADIUS,
+            num_sides=self.NUM_SIDES,
+            num_lor_endpoints_per_side=self.NUM_LOR_ENDPOINTS_PER_SIDE,
+            lor_spacing=self.LOR_SPACING,
+            ring_positions=torch.linspace(
+                -self.DISTANCE_BETWEEN_RINGS, self.DISTANCE_BETWEEN_RINGS, self.NUM_RINGS
+            ),
+            symmetry_axis=self.SYMMETRY_AXIS,
+        )
+        # Create the LOR descriptor - can be used to order all possible combinations of LOR endpoints into a sinogram with a radial, view and plane dimension.
+        self.lor_desc = RegularPolygonPETLORDescriptor(
+            self.scanner,
+            radial_trim=self.RADIAL_TRIM,                   # defines the number of radial bins to be trimmed from the sinogram edges.
+            max_ring_difference=self.MAX_RING_DIFFERENCE,   # defines the maximum ring (polygon) difference between of a valid LOR and 
+            sinogram_order=SinogramSpatialAxisOrder.RVP,    # defines the order of the sinogram dimensions
+        )
+
+        # Create the projector - combines the scanner, LOR and image geometry, defined by the image shape, the voxel size, and the image origin
+        self.proj = RegularPolygonPETProjector(
+            self.lor_desc,
+            img_shape=self.IMG_SHAPE,
+            voxel_size=self.VOXEL_SIZE,
+        )
+    
+    def visualize_scanner(self):
+        fig = plt.figure(figsize=(8, 8), tight_layout=True)
+        ax1 = fig.add_subplot(121, projection="3d")
+        self.proj.show_geometry(ax1)
+        fig.show()
+
+
+class MiniPETScanner(Scanner):
+
+    # MiniPet-3 Geometry parameters - taken from definitions in Simone Bonino's repo
+    IMG_WIDTH: int = 147
+    IMG_HEIGHT: int = 147
+    IMG_DEPTH: int = 35
+
+    RADIUS: float = 211 / 2 - 2
+    NUM_SIDES: int = 12
+    NUM_LOR_ENDPOINTS_PER_SIDE: int = 35
+    LOR_SPACING: float = 211 * torch.pi / (NUM_LOR_ENDPOINTS_PER_SIDE * 12)
+    DISTANCE_BETWEEN_RINGS: float = 20
+    NUM_RINGS: int = 35
+    SYMMETRY_AXIS: int = 1
+
+    # LOR parameters
+    RADIAL_TRIM: int = 155
+    MAX_RING_DIFFERENCE: int = 2
+
+    # Projection parameters
+    IMG_SHAPE: tuple = (IMG_WIDTH, IMG_DEPTH, IMG_HEIGHT)
+    VOXEL_SIZE: tuple = (80 / IMG_WIDTH, 40 / IMG_DEPTH, 80 / IMG_HEIGHT)
+
+    def __init__(self, device):
+        super().__init__(device)
+
