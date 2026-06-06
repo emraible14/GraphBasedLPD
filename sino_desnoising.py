@@ -4,10 +4,8 @@ import torch.nn as nn
 import odl
 from einops import rearrange
 from torchvision.transforms import functional as F
-import math
 import sys
 import os
-import numpy as np
 from utils.dataset import RandomEllipsoids
 import time
 import argparse
@@ -22,7 +20,6 @@ import matplotlib.pyplot as plt
 from utils.scanners import Scanner, MiniPETScanner
 from utils.plots import plot_img, plot_sino
 from utils.graph_builder import GraphBuilder
-from models.simple_gnn import SimpleGNN
 from models.glm import GLMNetwork
 from torch.utils.data import DataLoader
 
@@ -79,8 +76,8 @@ def show_denoiser(img, x, x_noisy, x_pred, num_epochs, pool, output_path, n_imgs
     plt.figure(figsize=(15, 4))
     plt.suptitle(f'Model running loss: {running_loss:.6f}')
 
-    img_slice = 20
-    sino_slice = 40
+    img_slice = min(20, img.shape[1] - 1)
+    sino_slice = x.shape[2] // 2 
 
     plt.subplot(1, 4, 1)
     plt.imshow(img[:, img_slice, :], aspect='auto', cmap='bone')
@@ -103,7 +100,7 @@ def show_denoiser(img, x, x_noisy, x_pred, num_epochs, pool, output_path, n_imgs
         plt.show()
     else:
 
-        plt.savefig(f'{output_path}/epochs_{str(epoch_number+1)}_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}', dpi=300)
+        plt.savefig(f'{output_path}/epochs_{str(epoch_number+1)}_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}_perpixel', dpi=300)
     plt.close()
 
 def show_image_slices(img):
@@ -303,7 +300,7 @@ if __name__ == "__main__":
         device = "cuda"
 
     num_epochs = 30
-    n_imgs = 500
+    n_imgs = 200
 
     parser = argparse.ArgumentParser()
     parser.add_argument('--pool', type=bool, default=False)

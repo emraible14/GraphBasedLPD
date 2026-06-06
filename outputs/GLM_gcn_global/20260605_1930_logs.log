@@ -1,0 +1,7 @@
+2026-06-05 19:30:45 | INFO | Saving logs to outputs/GLM_gcn_global/20260605_1930_logs.log...
+2026-06-05 19:30:45 | INFO | Model - GLM gcn global_True - Epochs - 30 - Images - 20 - Pooling - False
+2026-06-05 19:30:45 | INFO | local edges: torch.Size([2, 14700])
+2026-06-05 19:30:45 | INFO | global edges: torch.Size([2, 14280])
+2026-06-05 19:30:45 | INFO | Model number of parameters: 12,654,351
+2026-06-05 19:57:09 | INFO | Epoch 0, Loss: 136.780857
+2026-06-05 19:58:11 | INFO | Shepp-Logan Loss: 105.154488

@@ -1,0 +1,42 @@
+2026-06-05 20:03:37 | INFO | Saving logs to outputs/GLM_gcn_global/20260605_2003_logs.log...
+2026-06-05 20:03:37 | INFO | Model - GLM gcn global_True - Epochs - 30 - Images - 20 - Pooling - False
+2026-06-05 20:03:37 | INFO | local edges: torch.Size([2, 14700])
+2026-06-05 20:03:37 | INFO | global edges: torch.Size([2, 14280])
+2026-06-05 20:03:37 | INFO | Model number of parameters: 6,771
+2026-06-05 20:06:01 | INFO | Epoch 0, Loss: 76.176332
+2026-06-05 20:06:03 | INFO | Shepp-Logan Loss: 98.824959
+2026-06-05 20:08:21 | INFO | Epoch 1, Loss: 113.457941
+2026-06-05 20:10:39 | INFO | Epoch 2, Loss: 85.770977
+2026-06-05 20:12:56 | INFO | Epoch 3, Loss: 58.953233
+2026-06-05 20:15:14 | INFO | Epoch 4, Loss: 23.083846
+2026-06-05 20:17:31 | INFO | Epoch 5, Loss: 4.400001
+2026-06-05 20:17:33 | INFO | Shepp-Logan Loss: 2.122764
+2026-06-05 20:19:53 | INFO | Epoch 6, Loss: 2.628181
+2026-06-05 20:22:11 | INFO | Epoch 7, Loss: 1.181860
+2026-06-05 20:24:27 | INFO | Epoch 8, Loss: 1.116544
+2026-06-05 20:26:43 | INFO | Epoch 9, Loss: 0.990804
+2026-06-05 20:28:59 | INFO | Epoch 10, Loss: 0.767083
+2026-06-05 20:29:01 | INFO | Shepp-Logan Loss: 1.012119
+2026-06-05 20:31:21 | INFO | Epoch 11, Loss: 1.039965
+2026-06-05 20:33:38 | INFO | Epoch 12, Loss: 0.731638
+2026-06-05 20:35:54 | INFO | Epoch 13, Loss: 0.653344
+2026-06-05 20:38:12 | INFO | Epoch 14, Loss: 0.642239
+2026-06-05 20:40:36 | INFO | Epoch 15, Loss: 0.699386
+2026-06-05 20:40:38 | INFO | Shepp-Logan Loss: 0.876561
+2026-06-05 20:43:02 | INFO | Epoch 16, Loss: 0.767812
+2026-06-05 20:45:26 | INFO | Epoch 17, Loss: 0.610775
+2026-06-05 20:47:49 | INFO | Epoch 18, Loss: 0.786916
+2026-06-05 20:50:14 | INFO | Epoch 19, Loss: 0.672701
+2026-06-05 20:52:39 | INFO | Epoch 20, Loss: 0.631268
+2026-06-05 20:52:42 | INFO | Shepp-Logan Loss: 0.766939
+2026-06-05 20:55:06 | INFO | Epoch 21, Loss: 0.722029
+2026-06-05 20:57:29 | INFO | Epoch 22, Loss: 0.492474
+2026-06-05 20:59:54 | INFO | Epoch 23, Loss: 0.537992
+2026-06-05 21:02:18 | INFO | Epoch 24, Loss: 0.624552
+2026-06-05 21:04:42 | INFO | Epoch 25, Loss: 0.722429
+2026-06-05 21:04:44 | INFO | Shepp-Logan Loss: 0.726525
+2026-06-05 21:07:08 | INFO | Epoch 26, Loss: 0.504755
+2026-06-05 21:13:10 | INFO | Epoch 27, Loss: 0.632500
+2026-06-05 21:19:52 | INFO | Epoch 28, Loss: 0.724012
+2026-06-05 21:25:54 | INFO | Epoch 29, Loss: 0.838832
+2026-06-05 21:26:02 | INFO | Shepp-Logan Loss: 0.721892

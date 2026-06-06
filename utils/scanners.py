@@ -90,7 +90,7 @@ class MiniPETScanner(Scanner):
 
     # LOR parameters
     RADIAL_TRIM: int = 155
-    MAX_RING_DIFFERENCE: int = 2
+    MAX_RING_DIFFERENCE: int = 0
 
     # Projection parameters
     IMG_SHAPE: tuple = (IMG_WIDTH, IMG_DEPTH, IMG_HEIGHT)
