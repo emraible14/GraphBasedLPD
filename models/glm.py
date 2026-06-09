@@ -150,6 +150,8 @@ class PerPixelGraphConv(nn.Module):
                 norm = norm * edge_weight
 
         row, col = edge_index
+
+        norm = norm.to(x.dtype)
         # gather source-node features, scale by normalization, scatter-add to targets
         msg = x[col] * norm.view(-1, 1, 1)   # (E, C, R)
         out = x.new_zeros(x.shape)

@@ -1,4 +1,4 @@
-import array_api_compat.numpy as xp
+import array_api_compat.torch as xp
 import torch
 import odl
 from einops import rearrange
@@ -39,15 +39,17 @@ class Scanner:
     VOXEL_SIZE: tuple = (2.0, 2.0, 2.0)
 
     def __init__(self, device: torch.device):
+        dev = str(device)
+        
         self.scanner = RegularPolygonPETScannerGeometry(
             xp,
-            str(device),
+            dev,
             radius=self.RADIUS,
             num_sides=self.NUM_SIDES,
             num_lor_endpoints_per_side=self.NUM_LOR_ENDPOINTS_PER_SIDE,
             lor_spacing=self.LOR_SPACING,
-            ring_positions=torch.linspace(
-                -self.DISTANCE_BETWEEN_RINGS, self.DISTANCE_BETWEEN_RINGS, self.NUM_RINGS
+            ring_positions=xp.linspace(
+                -self.DISTANCE_BETWEEN_RINGS, self.DISTANCE_BETWEEN_RINGS, self.NUM_RINGS, device=dev,
             ),
             symmetry_axis=self.SYMMETRY_AXIS,
         )

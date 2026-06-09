@@ -118,7 +118,9 @@ class RandomEllipsoids(Dataset):
         start_idx = [(ellipsoids.shape[i] - self.axes_len[i]) // 2 for i in range(dim)]
         end_idx = [start_idx[i] + self.axes_len[i] for i in range(dim)]
 
-        center = torch.tensor(ellipsoids[tuple(slice(start_idx[i], end_idx[i]) for i in range(dim))])
+        center = torch.tensor(ellipsoids[tuple(slice(start_idx[i], end_idx[i]) for i in range(dim))],
+                              device=self.device, 
+                              dtype=torch.float32,)
         
         if torch.max(center) != 0:
             center = center/torch.max(center)

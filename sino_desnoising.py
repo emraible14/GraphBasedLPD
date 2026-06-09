@@ -71,7 +71,10 @@ def get_shepp_logan_sino(scan: Scanner):
     return sino, x_noisy, img_blur
 
 def show_denoiser(img, x, x_noisy, x_pred, num_epochs, pool, output_path, n_imgs, sl_loss, running_loss, epoch_number, show=False):
-    x_pred = x_pred.detach()
+    img = img.detach().float().cpu().numpy()
+    x = x.detach().float().cpu().numpy()
+    x_noisy = x_noisy.detach().float().cpu().numpy()
+    x_pred = x_pred.detach().float().cpu().numpy()
 
     plt.figure(figsize=(15, 4))
     plt.suptitle(f'Model running loss: {running_loss:.6f}')
@@ -167,6 +170,8 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
     logger.info(f"Saving logs to {log_file}...")
     logger.info(f"Model - GLM {model_type} global_{include_global} - Epochs - {str(num_epochs)} - Images - {str(n_imgs)} - Pooling - {pool}")
 
+    logger.info("here")
+    logger.info(f"cud available {torch.cuda.is_available()}")
     scan = MiniPETScanner(device)
 
     graph_builder = GraphBuilder(scan)
@@ -288,19 +293,39 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
     torch.save(model.state_dict(), f"{output_path}/epochs_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}_weights.pt")
 
 if __name__ == "__main__":
-    # choose a device (CPU or CUDA GPU)
-    if "numpy" in xp.__name__:
-        # using numpy, device must be cpu
-        device = "cpu"
-    elif "cupy" in xp.__name__:
-        # using cupy, only cuda devices are possible
-        device = xp.cuda.Device(0)
-    elif "torch" in xp.__name__:
-        # using torch valid choices are 'cpu' or 'cuda'
-        device = "cuda"
+    # # choose a device (CPU or CUDA GPU)
+    # if "numpy" in xp.__name__:
+    #     # using numpy, device must be cpu
+    #     device = "cpu"
+    # elif "cupy" in xp.__name__:
+    #     # using cupy, only cuda devices are possible
+    #     device = xp.cuda.Device(0)
+    # elif "torch" in xp.__name__:
+    #     # using torch valid choices are 'cpu' or 'cuda'
+    #     device = "cuda"
+    # Initialize device, could move to helper function later
+    try:
+        # Check which device is available and set it accordingly
+        if torch.cuda.is_available():
+            device = torch.device("cuda")
+            num_gpus = torch.cuda.device_count()
+            print(f"Using CUDA with {num_gpus} GPU(s)...")
+            # Empty the cache to avoid memory issues
+            torch.cuda.empty_cache()
+    
+        # elif torch.backends.mps.is_available(): # TODO look at this later
+        #     device = torch.device("mps")
+        #     print("Using MPS (Metal Performance Shaders)...")
+        else:
+            device = torch.device("cpu")
+            print("Using CPU...")
+    # If an error occurs, default to CPU
+    except Exception as e:
+        device = torch.device("cpu")
+        print(f"Error initializing device: {e}. Defaulting to CPU.")
 
     num_epochs = 30
-    n_imgs = 200
+    n_imgs = 1000
 
     parser = argparse.ArgumentParser()
     parser.add_argument('--pool', type=bool, default=False)

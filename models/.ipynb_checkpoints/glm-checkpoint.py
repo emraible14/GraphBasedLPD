@@ -1,0 +1,259 @@
+from torch_geometric.nn import GCNConv, SAGEConv
+import torch.nn as nn
+import torch
+from torch_geometric.nn.conv.gcn_conv import gcn_norm
+from torch_geometric.utils import add_self_loops as add_self_loops_fn, degree
+
+# ---------------------------------------------------------------------------
+# Baseline module (original "flatten" variant) -- kept unchanged for A/B.
+# The detector dimension R is flattened into the GNN feature vector, so the
+# graph conv learns a dense (c_out*R) x (c_out*R) transform that mixes every
+# detector pixel with every other.
+# ---------------------------------------------------------------------------
+class GLMModule(nn.Module):
+    def __init__(self, c_in, c_out, R, kernel_size, pool, k=4, include_global=False, model_type='gcn'):
+        super().__init__()
+
+        self.c_out = c_out
+        self.R = R
+        self.k = k
+
+        self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
+        self.relu0 = nn.ReLU()
+        
+        self.include_global = include_global
+        self.alpha_local = nn.Parameter(torch.tensor(0.1))
+        if include_global:
+            self.alpha_global = nn.Parameter(torch.tensor(0.1))
+
+        self.pool = pool
+        if self.pool:
+            self.proj = nn.Linear(R, k)
+            G_in = c_out * k
+            G_out = c_out
+        else:
+            G_in = c_out * R
+            G_out = c_out * R
+
+        self.model_type = model_type
+        if self.model_type == 'gcn':
+            self.G_local = GCNConv(G_in, G_out, add_self_loops=True, normalize=True)
+            if self.include_global:
+                self.G_global = GCNConv(G_in, G_out, add_self_loops=False)
+        elif self.model_type == 'sage':
+            self.G_local = SAGEConv(G_in, G_out, aggr='mean')
+            if self.include_global:
+                self.G_global = SAGEConv(G_in, G_out, aggr='mean')    
+
+        self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
+        self.relu1 = nn.ReLU()
+
+    def forward(self, x, local_edge_index, global_edge_index, local_edge_weight=None, global_edge_weight=None):
+        '''
+            Args:
+                x: torch.Tensor, VRP
+                    Sinogram data with shape [N (source positions, V*P), c_in (channels), R (detector pixels)]
+                edge_index: torch.Tensor
+                    Graph connectivity (adjacency) representing the scanner geometry
+                edge_weight: torch.Tensor
+        '''
+        # Plain 1D convolutional layer in detector's dimension
+        x_filtered = self.f0(x)
+        x_filtered = self.relu0(x_filtered)
+        
+        N, c_out, R = x_filtered.shape
+
+        # flatten for GNN
+        if self.pool:
+            # pool features
+            x_pool = self.proj(x_filtered)   # (N, C, k)
+            x_flat = x_pool.reshape(N, c_out * self.k)   # (N, C_out * k)
+        else:
+            # flatten
+            x_flat = x_filtered.reshape(N, -1)   # (N, C*R)
+
+        # Apply GNN to aggregate from neighboring source positions
+        if self.model_type == 'gcn':
+            x_agg = self.alpha_local * self.G_local(x_flat, local_edge_index, local_edge_weight)
+            if self.include_global:
+                x_agg = x_agg + self.alpha_global * self.G_global(x_flat, global_edge_index, global_edge_weight)
+        elif self.model_type == 'sage':
+            x_agg = self.alpha_local * self.G_local(x_flat, local_edge_index)
+            if self.include_global:
+                x_agg = x_agg + self.alpha_global * self.G_global(x_flat, global_edge_index)
+
+        # expand back out
+        if self.pool:
+            x_agg = x_agg.unsqueeze(-1)           # (N, C, 1)
+            x_agg = x_agg.expand(-1, -1, R)      # (N, C, R)
+        else:
+            x_agg = x_agg.reshape(N, c_out, R)
+
+        x_agg = x_filtered + x_agg
+
+        # Residual 1D convolutational layer in detector's dimension
+        x_refined = self.f1(x_agg)
+        x_out = self.relu1(x_refined + x_agg) 
+
+        return x_out
+
+
+# ---------------------------------------------------------------------------
+# Per-pixel graph aggregation.
+# Treats the detector dimension R as a batch axis: message passing aggregates
+# over graph neighbours (the N / source-position axis) INDEPENDENTLY for every
+# detector pixel. Channels may be mixed by a shared 1x1 transform (same weights
+# for every detector pixel), but detector pixels are never mixed together.
+# This matches the paper's decorrelation of "filter along detector (CNN)" vs
+# "aggregate across views (graph)" and avoids the (c_out*R)^2 parameter blow-up.
+# ---------------------------------------------------------------------------
+class PerPixelGraphConv(nn.Module):
+    """
+    Args:
+        channels: number of feature channels C (graph operates on (N, C, R)).
+        normalization: 'sym'  -> symmetric GCN norm  D^-1/2 (A+I) D^-1/2  (gcn)
+                       'mean' -> mean over neighbours                     (sage)
+        add_self_loops: whether to include the node's own feature.
+        channel_mix: if True, apply a shared 1x1 conv (C->C) before aggregation
+                     (mixes channels only, never detector pixels). If False, the
+                     graph step is a pure parameter-free neighbourhood average,
+                     closest to eq. (18)'s aggregation.
+    """
+
+    def __init__(self, channels, normalization='sym', add_self_loops=True, channel_mix=True):
+        super().__init__()
+        self.normalization = normalization
+        self.add_self_loops = add_self_loops
+        self.lin = nn.Conv1d(channels, channels, kernel_size=1) if channel_mix else None
+
+    def forward(self, x, edge_index, edge_weight=None):
+        # x: (N, C, R)
+        N = x.size(0)
+
+        if self.lin is not None:
+            x = self.lin(x)  # mix channels only, shared across all detector pixels
+
+        if self.normalization == 'sym':
+            edge_index, norm = gcn_norm(
+                edge_index, edge_weight, num_nodes=N,
+                add_self_loops=self.add_self_loops, dtype=x.dtype,
+            )
+        else:  # 'mean'
+            if self.add_self_loops:
+                edge_index, edge_weight = add_self_loops_fn(
+                    edge_index, edge_weight, fill_value=1.0, num_nodes=N
+                )
+            row, _ = edge_index
+            deg = degree(row, num_nodes=N, dtype=x.dtype).clamp(min=1.0)
+            norm = (1.0 / deg)[row]
+            if edge_weight is not None:
+                norm = norm * edge_weight
+
+        row, col = edge_index
+
+        norm = norm.to(x.dtype)
+        # gather source-node features, scale by normalization, scatter-add to targets
+        msg = x[col] * norm.view(-1, 1, 1)   # (E, C, R)
+        out = x.new_zeros(x.shape)
+        out.index_add_(0, row, msg)
+        return out
+
+
+class GLMModulePerPixel(nn.Module):
+    """
+    Per-pixel variant of GLMModule. Same constructor / forward signature so it
+    can be A/B tested by swapping the class.
+
+    Note: `pool` and `k` are accepted for interface compatibility but ignored,
+    since pooling collapses the detector dimension this variant preserves.
+    """
+
+    def __init__(self, c_in, c_out, R, kernel_size, pool, k=4, include_global=False, model_type='gcn'):
+        super().__init__()
+
+        self.c_out = c_out
+        self.R = R
+        self.include_global = include_global
+        self.model_type = model_type
+
+        self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
+        self.relu0 = nn.ReLU()
+
+        self.alpha_local = nn.Parameter(torch.tensor(0.1))
+        if include_global:
+            self.alpha_global = nn.Parameter(torch.tensor(0.1))
+
+        norm = 'sym' if model_type == 'gcn' else 'mean'
+        self.G_local = PerPixelGraphConv(
+            c_out, normalization=norm, add_self_loops=True, channel_mix=True
+        )
+        if include_global:
+            self.G_global = PerPixelGraphConv(
+                c_out, normalization=norm, add_self_loops=False, channel_mix=True
+            )
+
+        self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
+        self.relu1 = nn.ReLU()
+
+    def forward(self, x, local_edge_index, global_edge_index, local_edge_weight=None, global_edge_weight=None):
+        # x: (N, c_in, R)
+        x_filtered = self.relu0(self.f0(x))   # (N, c_out, R)
+
+        x_agg = self.alpha_local * self.G_local(x_filtered, local_edge_index, local_edge_weight)
+        if self.include_global:
+            x_agg = x_agg + self.alpha_global * self.G_global(
+                x_filtered, global_edge_index, global_edge_weight
+            )
+
+        x_agg = x_filtered + x_agg              # residual around the graph step
+
+        x_refined = self.f1(x_agg)
+        x_out = self.relu1(x_refined + x_agg)   # residual around f1
+        return x_out
+
+
+class GLMNetwork(nn.Module):
+    """
+    Stacked GLM Network.
+
+    variant:
+        'flatten'  -> original GLMModule (detector dim flattened into GNN features)
+        'perpixel' -> GLMModulePerPixel (detector dim kept as a batch axis)
+    """
+
+    def __init__(self, R, c_hidden=16, kernel_size=7, num_modules=3, pool=False,
+                 k=4, include_global=False, model_type='gcn', variant='perpixel'):
+        super().__init__()
+
+        if variant == 'flatten':
+            Module = GLMModule
+        elif variant == 'perpixel':
+            Module = GLMModulePerPixel
+        else:
+            raise ValueError(f"unknown variant '{variant}' (use 'flatten' or 'perpixel')")
+
+        modules = []
+        for i in range(num_modules):
+            c_in = 1 if i == 0 else c_hidden
+            c_out = c_hidden if i < num_modules - 1 else 1
+            modules.append(Module(c_in, c_out, R, kernel_size, pool, k, include_global, model_type))
+
+        self.glm_modules = nn.ModuleList(modules)
+
+    def forward(self, x, edge_index_local, edge_index_global, edge_weight_local=None, edge_weight_global=None):
+        R, V, P = x.shape
+
+        x = x.permute(1, 2, 0)      # (V, P, R)
+        x = x.reshape(V * P, R)     # (N, R), N = source positions, index = v*P + p
+        x = x.unsqueeze(-1)         # (N, R, 1)  add channel dim
+        x = x.permute(0, 2, 1)      # (N, 1, R)
+
+        for module in self.glm_modules:
+            x = module(x, edge_index_local, edge_index_global, edge_weight_local, edge_weight_global)
+
+        x = x.permute(0, 2, 1)      # (N, R, 1)
+        x = x.squeeze(-1)           # (N, R)
+        x = x.reshape(V, P, R)      # (V, P, R)
+        x = x.permute(2, 0, 1)      # (R, V, P)
+
+        return x
