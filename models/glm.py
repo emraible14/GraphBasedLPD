@@ -43,7 +43,7 @@ class GLMModule(nn.Module):
         elif self.model_type == 'sage':
             self.G_local = SAGEConv(G_in, G_out, aggr='mean')
             if self.include_global:
-                self.G_global = SAGEConv(G_in, G_out, aggr='mean')    
+                self.G_global = SAGEConv(G_in, G_out, aggr='mean')
 
         self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
         self.relu1 = nn.ReLU()
@@ -93,7 +93,7 @@ class GLMModule(nn.Module):
 
         # Residual 1D convolutational layer in detector's dimension
         x_refined = self.f1(x_agg)
-        x_out = self.relu1(x_refined + x_agg) 
+        x_out = self.relu1(x_refined + x_agg)
 
         return x_out
 
@@ -127,7 +127,7 @@ class PerPixelGraphConv(nn.Module):
         self.lin = nn.Conv1d(channels, channels, kernel_size=1) if channel_mix else None
 
     def forward(self, x, edge_index, edge_weight=None):
-        # x: (N, C, R)
+        # x: (N, C, R)  -- N here is the (possibly batched) number of nodes
         N = x.size(0)
 
         if self.lin is not None:
@@ -212,6 +212,27 @@ class GLMModulePerPixel(nn.Module):
         return x_out
 
 
+def batch_graph(edge_index, edge_weight, num_nodes_per_graph, batch_size):
+    """
+    Replicate a single-sample graph into a disjoint union of `batch_size` copies.
+
+    Each copy b is shifted by b * num_nodes_per_graph so the sub-graphs stay
+    disconnected (block-diagonal adjacency). Works for both the flatten variant
+    (PyG GCNConv) and the per-pixel variant (index_add), since both are plain
+    message passing over whatever node set they are given.
+    """
+    if edge_index.numel() == 0 or batch_size == 1:
+        return edge_index, edge_weight
+
+    E = edge_index.size(1)
+    device = edge_index.device
+    offset = (torch.arange(batch_size, device=device) * num_nodes_per_graph)
+    offset = offset.repeat_interleave(E)                  # (B*E,)
+    bidx = edge_index.repeat(1, batch_size) + offset      # (2, B*E)
+    bw = None if edge_weight is None else edge_weight.repeat(batch_size)
+    return bidx, bw
+
+
 class GLMNetwork(nn.Module):
     """
     Stacked GLM Network.
@@ -219,11 +240,22 @@ class GLMNetwork(nn.Module):
     variant:
         'flatten'  -> original GLMModule (detector dim flattened into GNN features)
         'perpixel' -> GLMModulePerPixel (detector dim kept as a batch axis)
+
+    forward() accepts either shape:
+        (R, V, P)        -> single sinogram                 (legacy / eval path)
+        (B, R, V, P)     -> batched sinograms from the loader
+
+    Batching uses a disjoint-union graph: B copies of the scanner graph stacked
+    with node offsets b*N, so the message passing never crosses samples. Pass the
+    single-sample edge tensors from GraphBuilder; the network tiles them for the
+    actual batch size, so a smaller final batch is handled automatically.
     """
 
     def __init__(self, R, c_hidden=16, kernel_size=7, num_modules=3, pool=False,
                  k=4, include_global=False, model_type='gcn', variant='perpixel'):
         super().__init__()
+
+        self.include_global = include_global
 
         if variant == 'flatten':
             Module = GLMModule
@@ -241,19 +273,35 @@ class GLMNetwork(nn.Module):
         self.glm_modules = nn.ModuleList(modules)
 
     def forward(self, x, edge_index_local, edge_index_global, edge_weight_local=None, edge_weight_global=None):
-        R, V, P = x.shape
 
-        x = x.permute(1, 2, 0)      # (V, P, R)
-        x = x.reshape(V * P, R)     # (N, R), N = source positions, index = v*P + p
-        x = x.unsqueeze(-1)         # (N, R, 1)  add channel dim
-        x = x.permute(0, 2, 1)      # (N, 1, R)
+        batched = (x.dim() == 4)
+        if batched:
+            B, R, V, P = x.shape
+            x = x.permute(0, 2, 3, 1)            # (B, V, P, R)
+            x = x.reshape(B * V * P, R)          # (B*N, R), index = b*N + v*P + p
+            x = x.unsqueeze(1)                   # (B*N, 1, R)
+        elif x.dim() == 3:
+            B = 1
+            R, V, P = x.shape
+            x = x.permute(1, 2, 0).reshape(V * P, R).unsqueeze(1)   # (N, 1, R)
+        else:
+            raise ValueError(f"expected (R,V,P) or (B,R,V,P), got shape {tuple(x.shape)}")
+
+        N = V * P
+        # build the disjoint-union graph once; all modules reuse it
+        el, ewl = batch_graph(edge_index_local, edge_weight_local, N, B)
+        if self.include_global and edge_index_global is not None and edge_index_global.numel() > 0:
+            eg, ewg = batch_graph(edge_index_global, edge_weight_global, N, B)
+        else:
+            eg, ewg = edge_index_global, edge_weight_global
 
         for module in self.glm_modules:
-            x = module(x, edge_index_local, edge_index_global, edge_weight_local, edge_weight_global)
+            x = module(x, el, eg, ewl, ewg)
 
-        x = x.permute(0, 2, 1)      # (N, R, 1)
-        x = x.squeeze(-1)           # (N, R)
-        x = x.reshape(V, P, R)      # (V, P, R)
-        x = x.permute(2, 0, 1)      # (R, V, P)
+        x = x.squeeze(1)                         # (M, R), M = B*N or N
+        if batched:
+            x = x.reshape(B, V, P, R).permute(0, 3, 1, 2)   # (B, R, V, P)
+        else:
+            x = x.reshape(V, P, R).permute(2, 0, 1)         # (R, V, P)
 
         return x

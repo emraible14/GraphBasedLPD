@@ -186,7 +186,7 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
         n_imgs=n_imgs,
     )
     # TODO: consider adjusting batch size and number of workers?
-    data_loader = DataLoader(synthetic_dataset, batch_size=1, shuffle=False)
+    data_loader = DataLoader(synthetic_dataset, batch_size=6, shuffle=False)
 
     # training
     R = scan.lor_desc.num_rad
@@ -232,19 +232,19 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
         running_loss = 0.0
 
         for batch, data in enumerate(data_loader):
-            sino_noisy, sino_clean, img = data
+            sino_noisy, sino_clean, img = data      # each sino is (B, R, V, P)
 
             #show_image_slices(images.squeeze(0))
             with torch.autocast(device_type="cuda", dtype=torch.float16):
                 for param in model.parameters():
                     param.grad = None
 
-                x_pred = model(sino_noisy.squeeze(0), 
+                x_pred = model(sino_noisy, 
                                graph_builder.local_edge_index, 
                                graph_builder.global_edge_index,
                                graph_builder.local_edge_weight,
                                graph_builder.global_edge_weight)
-                loss = loss_fn(x_pred, sino_clean.squeeze(0))
+                loss = loss_fn(x_pred, sino_clean)
 
             # # Forward
             # x_pred = model(x_noisy, graph_builder.edge_index, graph_builder.edge_weight)
@@ -271,7 +271,9 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
         logger.info(f"Epoch {epoch}, Loss: {running_loss:.6f}")
 
         if epoch % 5 == 0:
-            x_pred_sl = model(x_noisy_sl, graph_builder.local_edge_index, graph_builder.global_edge_index)
+            x_pred_sl = model(x_noisy_sl,
+                  graph_builder.local_edge_index, graph_builder.global_edge_index,
+                  graph_builder.local_edge_weight, graph_builder.global_edge_weight)
             loss = loss_fn(x_pred_sl, x_sl)
             logger.info(f"Shepp-Logan Loss: {loss:.6f}")
             show_denoiser(img_sl, 
