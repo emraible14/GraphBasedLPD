@@ -107,9 +107,9 @@ class LPD(nn.Module):
             images.append(f_g)
 
             if self.use_3d:
-                g += self.primal_layers[i](torch.cat(images, dim=1))
+                f += self.primal_layers[i](torch.cat(images, dim=1))
             else:
-                g += self._to3D_primal(
+                f += self._to3D_primal(
                     self.primal_layers[i](self._to2D_primal(torch.cat(images, dim=1)))
                 )
 

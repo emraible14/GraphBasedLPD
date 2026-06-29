@@ -1,4 +1,4 @@
-import array_api_compat.numpy as xp
+import array_api_compat.torch as xp
 import torch
 import torch.nn as nn
 import odl
@@ -20,7 +20,7 @@ from utils.scanners import MiniPETScanner
 
 from torch.optim.adamw import AdamW
 from torch.optim.lr_scheduler import OneCycleLR
-from torch.cuda.amp import GradScaler
+from torch.amp import GradScaler
 from torch.nn.utils import clip_grad_norm_
 from utils.dataset import RandomEllipsoids
 from torch.utils.data import DataLoader
@@ -35,11 +35,10 @@ import matplotlib.pyplot as plt
 from utils.scanners import Scanner, MiniPETScanner
 from utils.plots import plot_img, plot_sino
 from utils.graph_builder import GraphBuilder
-from models.simple_gnn import SimpleGNN
 from models.glm import GLMNetwork
 from torch.utils.data import DataLoader
 
-def get_shepp_logan_sino(scan: Scanner):
+def get_shepp_logan_sino(scan: Scanner, device):
     # Create shepp-logan phantom
     # Create a 3D uniform space
     uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
@@ -86,37 +85,40 @@ def get_shepp_logan_sino(scan: Scanner):
 
     return sino, x_noisy, img_blur
 
-def show_denoiser(img, x, x_noisy, x_pred, num_epochs, pool, output_path, n_imgs, sl_loss, running_loss, epoch_number, show=False):
-    x_pred = x_pred.detach()
-
-    plt.figure(figsize=(15, 4))
-    plt.suptitle(f'Model running loss: {running_loss:.6f}')
-
-    img_slice = 20
-    sino_slice = 40
-
-    plt.subplot(1, 4, 1)
-    plt.imshow(img[:, img_slice, :], aspect='auto', cmap='bone')
-    plt.title("Blurred Image")
-
-    plt.subplot(1, 4, 2)
-    plt.imshow(x[:, :, sino_slice], cmap='bone')
-    plt.title("Clean")
-
-    plt.subplot(1, 4, 3)
-    plt.imshow(x_noisy[:, :, sino_slice], cmap='bone')
-    plt.title("Noisy")
-
-    plt.subplot(1, 4, 4)
-    plt.imshow(x_pred[:, :, sino_slice], cmap='bone')
-    plt.title(f'Denoised, loss: {sl_loss:.6f}')
-
+def show_lpd_reconstruction(img_clean, sino_noisy, recon, output_path,
+                            epoch_number, num_epochs, running_loss, sl_loss, show=False):
+    """Image-domain view: noisy input sinogram, LPD reconstruction, ground truth, error."""
+    img_clean = np.squeeze(img_clean.detach().float().cpu().numpy())     # (W, D, H)
+    recon = np.squeeze(recon.detach().float().cpu().numpy())             # (W, D, H)
+    sino_noisy = np.squeeze(sino_noisy.detach().float().cpu().numpy())   # (R, V, P)
+ 
+    d = img_clean.shape[1] // 2          # central depth slice (axial)
+    sino_p = sino_noisy.shape[2] // 2    # central sinogram plane
+ 
+    fig, axes = plt.subplots(1, 4, figsize=(16, 4))
+    fig.suptitle(f'Epoch {epoch_number + 1}/{num_epochs} | '
+                 f'running loss {running_loss:.4e} | SL loss {sl_loss:.4e}')
+ 
+    axes[0].imshow(sino_noisy[:, :, sino_p], aspect='auto', cmap='bone')
+    axes[0].set_title('Noisy sinogram (input)')
+ 
+    vmax = max(float(img_clean[:, d, :].max()), 1e-6)
+    axes[1].imshow(recon[:, d, :], cmap='bone', vmin=0, vmax=vmax)
+    axes[1].set_title('LPD reconstruction')
+ 
+    axes[2].imshow(img_clean[:, d, :], cmap='bone', vmin=0, vmax=vmax)
+    axes[2].set_title('Ground truth')
+ 
+    axes[3].imshow(np.abs(recon[:, d, :] - img_clean[:, d, :]), cmap='magma')
+    axes[3].set_title('|error|')
+ 
+    for ax in axes:
+        ax.axis('off')
     plt.tight_layout()
-    if (show):
+    if show:
         plt.show()
     else:
-
-        plt.savefig(f'{output_path}/epochs_{str(epoch_number+1)}_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}', dpi=300)
+        plt.savefig(f'{output_path}/recon_epoch_{epoch_number + 1}_of_{num_epochs}.png', dpi=200)
     plt.close()
 
 def init_logger(output_path: str):
@@ -150,26 +152,7 @@ def init_logger(output_path: str):
     # Log the log file path
     logger.info(f"Saving logs to {log_file}...")
 
-
-def init_weights(m: torch.nn.Module) -> None:
-    """Initialise the weights of the model using a normal distribution with mean 0 and standard deviation 0.01.
-
-    Args:
-        m (torch.nn.Module): The model to initialise the weights for.
-
-    Returns:
-        None: The weights of the model are initialised.
-    """
-
-    if isinstance(m, (nn.Linear, nn.Conv2d)):
-        # Initialise weights to a normal distribution with mean 0 and standard deviation 0.01
-        nn.init.normal_(m.weight, mean=0.0, std=0.01)
-
-        # Initialise bias to a small constant value (0.01)
-        if m.bias is not None:
-            m.bias.data.fill_(0.01)
-
-def init_model(model_type: str, n_iter: int, scan: Scanner):
+def init_model(model_type: str, n_iter: int, scan: Scanner, device):
     # Primal layers will always be Unet3D
     primal_layers = nn.ModuleList(
         [
@@ -180,7 +163,7 @@ def init_model(model_type: str, n_iter: int, scan: Scanner):
                 features_start=32,
                 kernel_size=3,
                 activation=nn.ReLU,
-                normalisation=nn.BatchNorm3d,
+                normalization=nn.BatchNorm3d,
                 dual=False,
             )
             for i in range(n_iter)
@@ -197,29 +180,39 @@ def init_model(model_type: str, n_iter: int, scan: Scanner):
                     features_start=32,
                     kernel_size=3,
                     activation=nn.ReLU,
-                    normalisation=nn.BatchNorm3d,
+                    normalization=nn.BatchNorm3d,
                     dual=True,
                 )
                 for i in range(n_iter)
             ]
         )
     elif model_type == 'GLM':
-        dual_layers = nn.ModuleList(
-            [
-                GLMNetwork(
-                    R=scan.lor_desc.num_rad, 
-                    c_hidden=16, 
-                    kernel_size=7,
-                    num_modules=3, 
-                    pool=False, 
-                    include_global=False, 
-                    model_type='gcn'
-                )
-                for i in range(n_iter)
-            ]
-        )
+        graph_builder = GraphBuilder(scan)
+        logger.info(f'local edges: {graph_builder.local_edge_index.shape}')
+        logger.info(f'global edges: {graph_builder.global_edge_index.shape}')
 
-    # Calculate the normalisation value
+        dual_layers = nn.ModuleList([
+            GLMNetwork(
+                R=scan.lor_desc.num_rad,
+                c_in=(1 if i == 0 else i + 2),
+                c_out=1,
+                c_hidden=16, 
+                kernel_size=7, 
+                num_modules=3,
+                include_global=True, 
+                model_type='gcn', 
+                variant='perpixel',
+                local_edge_index=graph_builder.local_edge_index,
+                local_edge_weight=graph_builder.local_edge_weight,
+                global_edge_index=graph_builder.global_edge_index,
+                global_edge_weight=graph_builder.global_edge_weight,
+            )
+            for i in range(n_iter)
+        ])
+    else:
+        raise ValueError(f"unknown model_type '{model_type}' (use 'Unet3D' or 'GLM')")
+
+    # Calculate the normalization value
     norm_value = (scan.proj.norm(xp, str(device))) ** 2
 
     # Initialise the full model
@@ -228,18 +221,14 @@ def init_model(model_type: str, n_iter: int, scan: Scanner):
         projector=scan.proj,
         primal_layers=primal_layers,
         dual_layers=dual_layers,
-        normalisation_value=norm_value,
+        normalization_value=norm_value,
         use_3d=True,
-    )
+    ).to(device)
 
     # Print the number of parameters
     logger.info(
         f"{model_type} - number of parameters: {sum(p.numel() for p in model.parameters()):,}"
     )
-
-    # Initialise the weights of the model
-    # TODO: not sure we need this
-    model.apply(init_weights)
 
     return model
 
@@ -283,7 +272,8 @@ class EarlyStopper:
                 return True  # Stop the training
         return False
 
-def train(device, num_epochs, n_imgs, model_type):
+
+def train(device, num_epochs, model_type):
     # LPD parameters
     NUM_LPD_ITERATIONS: int = 3
 
@@ -295,18 +285,19 @@ def train(device, num_epochs, n_imgs, model_type):
 
     # Dataset parameters
     BATCH_SIZE: int = 6
-    N_IMGS: int = n_imgs
+    N_IMGS: int = 500
     # Noise and blur parameters
     NOISE_INTERVAL: tuple = [0.1, 1.2]
     KERNEL_SIZE: int = 5
     SIGMA: float = 2.0
 
     output_path = f"outputs/LPD_{model_type}"
-    if not os.path.exists(output_path):
-        os.makedirs(output_path)
+    os.makedirs(output_path, exist_ok=True)
 
     init_logger(output_path)
-    logger.info(f"Model - LPD {model_type} - Epochs - {str(num_epochs)} - Images - {str(n_imgs)}")
+    file_name = time.strftime("%Y%m%d_%H%M")
+    weights_path = f"{output_path}/{file_name}_{model_type}_weights.pt"
+    logger.info(f"Model - LPD {model_type} - Epochs - {str(num_epochs)} - Images - {str(N_IMGS)}")
 
     scan = MiniPETScanner(device)
 
@@ -314,7 +305,7 @@ def train(device, num_epochs, n_imgs, model_type):
     synthetic_dataset = RandomEllipsoids(
         device,
         projector=scan.proj,
-        n_imgs=n_imgs,
+        n_imgs=N_IMGS,
         noise_interval=NOISE_INTERVAL,
         kernel_size=KERNEL_SIZE,
         sigma=SIGMA
@@ -322,76 +313,62 @@ def train(device, num_epochs, n_imgs, model_type):
     # TODO: consider adjusting batch size and number of workers?
     data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=False)
 
-    graph_builder = GraphBuilder(scan)
-    logger.info(f'local edges: {graph_builder.local_edge_index.shape}')  # (2, num_edges)
-    logger.info(f'global edges: {graph_builder.global_edge_index.shape}')  # (2, num_edges)
+    
+    model = init_model(model_type=model_type, n_iter=NUM_LPD_ITERATIONS, scan=scan, device=device)
 
-    model = init_model(model_type=model_type, n_iter=NUM_LPD_ITERATIONS, scan=scan)
-
-    no_decay = []
-    decay = []
+    # weight decay on >1D weights only (skip biases / norm / scalar alphas)
+    decay, no_decay = [], []
     for name, param in model.named_parameters():
-        if 'weight' in name and 'batchnorm' and 'layernorm' and 'relative_bias_table' and 'pixel_position' not in name:
-            decay.append(param)
-        else:
+        if param.ndim <= 1:
             no_decay.append(param)
+        else:
+            decay.append(param)
 
     optimizer = torch.optim.AdamW([
         {'params': decay, 'weight_decay': WEIGHT_DECAY},
         {'params': no_decay, 'weight_decay': 0}
     ], lr=LEARNING_RATE)
-    lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer, 
-                          max_lr=5*LEARNING_RATE,  # taken from Simone's implementation 
-                          steps_per_epoch=len(data_loader),
-                          epochs=num_epochs)
+    lr_scheduler = OneCycleLR(optimizer, 
+                              max_lr=5*LEARNING_RATE,  # taken from Simone's implementation 
+                              steps_per_epoch=len(data_loader),
+                              epochs=num_epochs)
 
 
     loss_fn = nn.MSELoss()
-
-    # Create the early stopper
     early_stopper = EarlyStopper(patience=20)
-    stopped: bool = False
-
-    scaler = torch.amp.GradScaler(growth_interval=10)
+    scaler = GradScaler(growth_interval=10)
 
     # Initialise torchmetrics
     psnr_metric = PeakSignalNoiseRatio(data_range=1.0).to(device) # TODO is this the right data_range?
     ssim_metric = StructuralSimilarityIndexMeasure(data_range=1.0).to(device)
 
-    x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan)
+    x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device)
 
-    psnr_epoch = []
-    ssim_epoch = []
-    loss_epoch = []
+    psnr_epoch, ssim_epoch, loss_epoch = [], [], []
 
     for epoch in tqdm(range(num_epochs)):
         running_loss = 0.0
-        ssim_batch = []
-        psnr_batch = []
+        psnr_batch, ssim_batch = [], []
 
         model.train()
 
         for batch, data in enumerate(data_loader):
             logger.info(f"{epoch + 1}/{num_epochs} - batch {batch + 1}/{len(data_loader)}")
 
-            sino_noisy, sino_clean, img_clean = data
+            sino_noisy, sino_clean, img_clean = data    # sino (B,R,V,P), img (B,W,D,H)
 
-            #show_image_slices(images.squeeze(0))
             with torch.autocast(device_type="cuda", dtype=torch.float16):
                 # Zero the parameter gradients
                 optimizer.zero_grad(set_to_none=True)
 
                 # Forward pass
-                output_img = model(sino_noisy)
+                output_img = model(sino_noisy.unsqueeze(1))     # add channel to sino -> (B,1,R,V,P)
                 loss_value = loss_fn(output_img, img_clean)
 
             # Backward pass
             scaler.scale(loss_value).backward()
 
-            # Gradient norm clipping - #TODO not done by Anton
-            max_norm = 5.0
-            clip_grad_norm_(model.parameters(), max_norm)
-
+            clip_grad_norm_(model.parameters(), max_norm=5.0)
             scaler.step(optimizer)
             scale = scaler.get_scale()
             scaler.update()
@@ -401,10 +378,14 @@ def train(device, num_epochs, n_imgs, model_type):
             if not skip_lr_sched:
                 lr_scheduler.step()
 
-            running_loss += loss.item()
-            # Calculate PSNR and SSIM
-            psnr_batch.append(psnr_metric(output_img.detach(), img_clean.detach()))
-            ssim_batch.append(ssim_metric(output_img.detach(), img_clean.detach()))
+            running_loss += loss_value.item()
+            # Calculate PSNR and SSIM, metrics on the central axial slice, shaped (B,1,W,H)
+            with torch.no_grad():
+                d = output_img.shape[2] // 2
+                pred_slice = output_img[:, :, d, :].unsqueeze(1).float()
+                tgt_slice = img_clean[:, :, d, :].unsqueeze(1).float()
+                psnr_batch.append(psnr_metric(pred_slice, tgt_slice))
+                ssim_batch.append(ssim_metric(pred_slice, tgt_slice))
         
         running_loss /= len(data_loader)
 
@@ -422,41 +403,34 @@ def train(device, num_epochs, n_imgs, model_type):
         loss_epoch.append(running_loss)
 
         if epoch % 5 == 0:
-            output_img_sl = model(x_noisy_sl)
-            loss = loss_fn(output_img_sl, img_sl)
-            logger.info(f"Shepp-Logan Loss: {loss:.6f}")
-            show_denoiser(img_sl, 
-                          x_sl, 
-                          x_noisy_sl, 
-                          output_img_sl, 
-                          num_epochs, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
+            model.eval()
+            with torch.no_grad():
+                output_img_sl = model(x_noisy_sl.unsqueeze(0).unsqueeze(0))   # (1,1,R,V,P) -> (1,W,D,H)
+            sl_loss = loss_fn(output_img_sl.squeeze(0), img_sl).item()
+            logger.info(f"Shepp-Logan Loss: {sl_loss:.6f}")
+            show_lpd_reconstruction(img_sl, x_noisy_sl, output_img_sl, output_path,
+                                    epoch, num_epochs, running_loss, sl_loss)
             
         if USE_EARLY_STOPPING and epoch > 100:
             if early_stopper.early_stop(running_loss, model, weights_path):
                 print("Early stopping activated!")
-                stopped = True
                 break
 
-    # also compute at the end
-    output_img_sl = model(x_noisy_sl)
-    loss = loss_fn(output_img_sl, img_sl)
-    logger.info(f"Shepp-Logan Loss: {loss:.6f}")
-    show_denoiser(img_sl, 
-                    x_sl, 
-                    x_noisy_sl, 
-                    output_img_sl, 
-                    num_epochs, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
+    # final reconstruction + viz
+    model.eval()
+    with torch.no_grad():
+        output_img_sl = model(x_noisy_sl.unsqueeze(0).unsqueeze(0))   # (1,1,R,V,P) -> (1,W,D,H)
+    sl_loss = loss_fn(output_img_sl.squeeze(0), img_sl).item()
+    logger.info(f"Final Shepp-Logan Loss: {sl_loss:.6f}")
+    show_lpd_reconstruction(img_sl, x_noisy_sl, output_img_sl, output_path,
+                            epoch, num_epochs, running_loss, sl_loss)
 
     if SAVE_OUTPUT:
         if not USE_EARLY_STOPPING:
             # Save the weights of the model
             torch.save(model.state_dict(), weights_path)
         # Save metrics
-        metrics = {
-            "loss": loss_epoch,
-            "psnr": psnr_epoch,
-            "ssim": ssim_epoch,
-        }
+        metrics = {"loss": loss_epoch, "psnr": psnr_epoch, "ssim": ssim_epoch}
         with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
             pickle.dump(metrics, f)
 
@@ -482,10 +456,9 @@ if __name__ == "__main__":
         print(f"Error initializing device: {e}. Defaulting to CPU.")
 
     num_epochs = 30
-    n_imgs = 500
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('--model_type', type=str, default=None)
+    parser.add_argument('--model_type', type=str, default='Unet3D')
     args = parser.parse_args()
 
-    train(device, num_epochs=num_epochs, n_imgs=n_imgs, pool=args.pool, include_global=args.include_global, model_type=args.model_type)
+    train(device, num_epochs=num_epochs, model_type=args.model_type)
