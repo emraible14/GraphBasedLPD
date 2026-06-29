@@ -291,6 +291,14 @@ def train(device, num_epochs, n_imgs, model_type):
     USE_EARLY_STOPPING: bool = True
     SAVE_OUTPUT: bool = True
 
+    # Dataset parameters
+    BATCH_SIZE: int = 6
+    N_IMGS: int = n_imgs
+    # Noise and blur parameters
+    NOISE_INTERVAL: tuple = [0.1, 1.2]
+    KERNEL_SIZE: int = 5
+    SIGMA: float = 2.0
+
     output_path = f"outputs/LPD_{model_type}"
     if not os.path.exists(output_path):
         os.makedirs(output_path)
@@ -305,9 +313,12 @@ def train(device, num_epochs, n_imgs, model_type):
         device,
         projector=scan.proj,
         n_imgs=n_imgs,
+        noise_interval=NOISE_INTERVAL,
+        kernel_size=KERNEL_SIZE,
+        sigma=SIGMA
     )
     # TODO: consider adjusting batch size and number of workers?
-    data_loader = DataLoader(synthetic_dataset, batch_size=1, shuffle=False)
+    data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=False)
 
     graph_builder = GraphBuilder(scan)
     logger.info(f'local edges: {graph_builder.local_edge_index.shape}')  # (2, num_edges)
@@ -423,18 +434,6 @@ if __name__ == "__main__":
     elif "torch" in xp.__name__:
         # using torch valid choices are 'cpu' or 'cuda'
         device = "cuda"
-
-    scanner = MiniPETScanner(device)
-    # Dataset parameters
-    BATCH_SIZE: int = 6
-    N_IMGS: int = 500 # TODO make this small to start?
-
-    # Noise and blur parameters
-    NOISE_INTERVAL: tuple = [0.1, 1.2]
-    KERNEL_SIZE: int = 5
-    SIGMA: float = 2.0
-
-
 
     num_epochs = 30
     n_imgs = 500

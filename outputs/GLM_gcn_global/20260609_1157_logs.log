@@ -1,0 +1,27 @@
+2026-06-09 11:57:18 | INFO | Saving logs to outputs/GLM_gcn_global/20260609_1157_logs.log...
+2026-06-09 11:57:18 | INFO | Model - GLM gcn global_True - Epochs - 30 - Images - 400 - Pooling - False
+2026-06-09 11:57:18 | INFO | here
+2026-06-09 11:57:18 | INFO | cud available True
+2026-06-09 11:57:18 | INFO | local edges: torch.Size([2, 14700])
+2026-06-09 11:57:18 | INFO | global edges: torch.Size([2, 14280])
+2026-06-09 11:57:18 | INFO | Model number of parameters: 6,771
+2026-06-09 12:05:01 | INFO | Epoch 0, Loss: 112.241638
+2026-06-09 12:05:01 | INFO | Shepp-Logan Loss: 97.013290
+2026-06-09 12:12:45 | INFO | Epoch 1, Loss: 111.034010
+2026-06-09 12:20:25 | INFO | Epoch 2, Loss: 92.343951
+2026-06-09 12:27:57 | INFO | Epoch 3, Loss: 5.002442
+2026-06-09 12:35:18 | INFO | Epoch 4, Loss: 0.956366
+2026-06-09 12:42:29 | INFO | Epoch 5, Loss: 0.908641
+2026-06-09 12:42:29 | INFO | Shepp-Logan Loss: 1.185122
+2026-06-09 12:50:00 | INFO | Epoch 6, Loss: 0.856607
+2026-06-09 12:57:23 | INFO | Epoch 7, Loss: 0.727758
+2026-06-09 13:05:05 | INFO | Epoch 8, Loss: 0.676217
+2026-06-09 13:12:41 | INFO | Epoch 9, Loss: 0.585963
+2026-06-09 13:20:11 | INFO | Epoch 10, Loss: 0.644735
+2026-06-09 13:20:11 | INFO | Shepp-Logan Loss: 0.633674
+2026-06-09 13:27:51 | INFO | Epoch 11, Loss: 0.467408
+2026-06-09 13:35:30 | INFO | Epoch 12, Loss: 0.495744
+2026-06-09 13:43:02 | INFO | Epoch 13, Loss: 0.444422
+2026-06-09 13:50:31 | INFO | Epoch 14, Loss: 0.440306
+2026-06-09 13:58:15 | INFO | Epoch 15, Loss: 0.419736
+2026-06-09 13:58:15 | INFO | Shepp-Logan Loss: 0.463779

@@ -22,6 +22,8 @@ from utils.plots import plot_img, plot_sino
 from utils.graph_builder import GraphBuilder
 from models.glm import GLMNetwork
 from torch.utils.data import DataLoader
+from torch.nn.utils import clip_grad_norm_
+
 
 def get_shepp_logan_sino(scan: Scanner):
     # Create shepp-logan phantom
@@ -223,7 +225,7 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
 
     loss_fn = nn.MSELoss()
 
-    scaler = torch.cuda.amp.GradScaler(growth_interval=10)
+    scaler = torch.amp.GradScaler(growth_interval=10)
 
     x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan)
 
@@ -257,6 +259,10 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
             # optimizer.step()
 
             scaler.scale(loss).backward()
+
+            max_norm = 5.0
+            clip_grad_norm_(model.parameters(), max_norm)
+            
             scaler.step(optimizer)
             scale = scaler.get_scale()
             scaler.update()
@@ -295,17 +301,6 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
     torch.save(model.state_dict(), f"{output_path}/epochs_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}_weights.pt")
 
 if __name__ == "__main__":
-    # # choose a device (CPU or CUDA GPU)
-    # if "numpy" in xp.__name__:
-    #     # using numpy, device must be cpu
-    #     device = "cpu"
-    # elif "cupy" in xp.__name__:
-    #     # using cupy, only cuda devices are possible
-    #     device = xp.cuda.Device(0)
-    # elif "torch" in xp.__name__:
-    #     # using torch valid choices are 'cpu' or 'cuda'
-    #     device = "cuda"
-    # Initialize device, could move to helper function later
     try:
         # Check which device is available and set it accordingly
         if torch.cuda.is_available():
@@ -327,7 +322,7 @@ if __name__ == "__main__":
         print(f"Error initializing device: {e}. Defaulting to CPU.")
 
     num_epochs = 30
-    n_imgs = 1000
+    n_imgs = 400
 
     parser = argparse.ArgumentParser()
     parser.add_argument('--pool', type=bool, default=False)
