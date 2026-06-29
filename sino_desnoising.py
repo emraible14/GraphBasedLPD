@@ -172,8 +172,6 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
     logger.info(f"Saving logs to {log_file}...")
     logger.info(f"Model - GLM {model_type} global_{include_global} - Epochs - {str(num_epochs)} - Images - {str(n_imgs)} - Pooling - {pool}")
 
-    logger.info("here")
-    logger.info(f"cud available {torch.cuda.is_available()}")
     scan = MiniPETScanner(device)
 
     graph_builder = GraphBuilder(scan)
@@ -236,38 +234,31 @@ def train(device, num_epochs, n_imgs, pool, include_global, model_type):
         for batch, data in enumerate(data_loader):
             sino_noisy, sino_clean, img = data      # each sino is (B, R, V, P)
 
-            #show_image_slices(images.squeeze(0))
-            with torch.autocast(device_type="cuda", dtype=torch.float16):
-                for param in model.parameters():
-                    param.grad = None
+            with torch.autocast(device_type=str(device), dtype=torch.float16):
+                # Zero the parameter gradients
+                optimizer.zero_grad(set_to_none=True)
 
+                # Forward pass
                 x_pred = model(sino_noisy, 
                                graph_builder.local_edge_index, 
                                graph_builder.global_edge_index,
                                graph_builder.local_edge_weight,
                                graph_builder.global_edge_weight)
                 loss = loss_fn(x_pred, sino_clean)
-
-            # # Forward
-            # x_pred = model(x_noisy, graph_builder.edge_index, graph_builder.edge_weight)
-            # # TODO
-            # # Loss (denoise)
-            # loss = loss_fn(x_pred, x_clean)
-
-            # optimizer.zero_grad()
-            # loss.backward()
-            # optimizer.step()
-
+            
+            # Backward pass
             scaler.scale(loss).backward()
 
+            # Gradient norm clipping - #TODO not done by Anton
             max_norm = 5.0
             clip_grad_norm_(model.parameters(), max_norm)
-            
+
             scaler.step(optimizer)
             scale = scaler.get_scale()
             scaler.update()
 
-            skip_lr_sched = (scale > scaler.get_scale())
+            # Optionally update the learning rate
+            skip_lr_sched = scale > scaler.get_scale()
             if not skip_lr_sched:
                 lr_scheduler.step()
 

@@ -26,6 +26,8 @@ from utils.dataset import RandomEllipsoids
 from torch.utils.data import DataLoader
 from torchmetrics.image import PeakSignalNoiseRatio, StructuralSimilarityIndexMeasure
 import time
+import pickle
+
 
 sys.path.append(os.getcwd())
 
@@ -237,7 +239,7 @@ def init_model(model_type: str, n_iter: int, scan: Scanner):
 
     # Initialise the weights of the model
     # TODO: not sure we need this
-    # model.apply(init_weights)
+    model.apply(init_weights)
 
     return model
 
@@ -350,7 +352,7 @@ def train(device, num_epochs, n_imgs, model_type):
     early_stopper = EarlyStopper(patience=20)
     stopped: bool = False
 
-    scaler = torch.cuda.amp.GradScaler(growth_interval=10)
+    scaler = torch.amp.GradScaler(growth_interval=10)
 
     # Initialise torchmetrics
     psnr_metric = PeakSignalNoiseRatio(data_range=1.0).to(device) # TODO is this the right data_range?
@@ -358,89 +360,131 @@ def train(device, num_epochs, n_imgs, model_type):
 
     x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan)
 
+    psnr_epoch = []
+    ssim_epoch = []
+    loss_epoch = []
+
     for epoch in tqdm(range(num_epochs)):
-        model.train()
         running_loss = 0.0
+        ssim_batch = []
+        psnr_batch = []
+
+        model.train()
 
         for batch, data in enumerate(data_loader):
-            sino_noisy, sino_clean, img = data
+            logger.info(f"{epoch + 1}/{num_epochs} - batch {batch + 1}/{len(data_loader)}")
+
+            sino_noisy, sino_clean, img_clean = data
 
             #show_image_slices(images.squeeze(0))
             with torch.autocast(device_type="cuda", dtype=torch.float16):
-                for param in model.parameters():
-                    param.grad = None
+                # Zero the parameter gradients
+                optimizer.zero_grad(set_to_none=True)
 
-                x_pred = model(sino_noisy.squeeze(0), 
-                               graph_builder.local_edge_index, 
-                               graph_builder.global_edge_index,
-                               graph_builder.local_edge_weight,
-                               graph_builder.global_edge_weight)
-                loss = loss_fn(x_pred, sino_clean.squeeze(0))
+                # Forward pass
+                output_img = model(sino_noisy)
+                loss_value = loss_fn(output_img, img_clean)
 
-            # # Forward
-            # x_pred = model(x_noisy, graph_builder.edge_index, graph_builder.edge_weight)
-            # # TODO
-            # # Loss (denoise)
-            # loss = loss_fn(x_pred, x_clean)
+            # Backward pass
+            scaler.scale(loss_value).backward()
 
-            # optimizer.zero_grad()
-            # loss.backward()
-            # optimizer.step()
+            # Gradient norm clipping - #TODO not done by Anton
+            max_norm = 5.0
+            clip_grad_norm_(model.parameters(), max_norm)
 
-            scaler.scale(loss).backward()
             scaler.step(optimizer)
             scale = scaler.get_scale()
             scaler.update()
 
-            skip_lr_sched = (scale > scaler.get_scale())
+            # Optionally update the learning rate
+            skip_lr_sched = scale > scaler.get_scale()
             if not skip_lr_sched:
                 lr_scheduler.step()
 
             running_loss += loss.item()
+            # Calculate PSNR and SSIM
+            psnr_batch.append(psnr_metric(output_img.detach(), img_clean.detach()))
+            ssim_batch.append(ssim_metric(output_img.detach(), img_clean.detach()))
         
         running_loss /= len(data_loader)
-        logger.info(f"Epoch {epoch}, Loss: {running_loss:.6f}")
+
+        # Calculate the average PSNR and SSIM over the epoch
+        psnr_value = torch.stack(psnr_batch).mean().item()
+        ssim_value = torch.stack(ssim_batch).mean().item()
+
+        logger.info(
+            f"Epoch {epoch + 1}/{num_epochs} - loss {running_loss:.2e}; PSNR {psnr_value:.3f}; SSIM {ssim_value:.3f}"
+        )
+
+        # Append the metrics to the lists
+        psnr_epoch.append(psnr_value)
+        ssim_epoch.append(ssim_value)
+        loss_epoch.append(running_loss)
 
         if epoch % 5 == 0:
-            x_pred_sl = model(x_noisy_sl, graph_builder.local_edge_index, graph_builder.global_edge_index)
-            loss = loss_fn(x_pred_sl, x_sl)
+            output_img_sl = model(x_noisy_sl)
+            loss = loss_fn(output_img_sl, img_sl)
             logger.info(f"Shepp-Logan Loss: {loss:.6f}")
             show_denoiser(img_sl, 
                           x_sl, 
                           x_noisy_sl, 
-                          x_pred_sl, 
-                          num_epochs, pool, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
+                          output_img_sl, 
+                          num_epochs, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
+            
+        if USE_EARLY_STOPPING and epoch > 100:
+            if early_stopper.early_stop(running_loss, model, weights_path):
+                print("Early stopping activated!")
+                stopped = True
+                break
 
     # also compute at the end
-    x_pred_sl = model(x_noisy_sl, graph_builder.local_edge_index, graph_builder.global_edge_index)
-    loss = loss_fn(x_pred_sl, x_sl)
+    output_img_sl = model(x_noisy_sl)
+    loss = loss_fn(output_img_sl, img_sl)
     logger.info(f"Shepp-Logan Loss: {loss:.6f}")
     show_denoiser(img_sl, 
                     x_sl, 
                     x_noisy_sl, 
-                    x_pred_sl, 
-                    num_epochs, pool, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
+                    output_img_sl, 
+                    num_epochs, output_path, n_imgs, sl_loss=loss, running_loss=running_loss, epoch_number=epoch)
 
-    torch.save(model.state_dict(), f"{output_path}/epochs_{str(num_epochs)}_nimgs_{str(n_imgs)}_multipool_{pool}_weights.pt")
+    if SAVE_OUTPUT:
+        if not USE_EARLY_STOPPING:
+            # Save the weights of the model
+            torch.save(model.state_dict(), weights_path)
+        # Save metrics
+        metrics = {
+            "loss": loss_epoch,
+            "psnr": psnr_epoch,
+            "ssim": ssim_epoch,
+        }
+        with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
+            pickle.dump(metrics, f)
 
 if __name__ == "__main__":
-    # choose a device (CPU or CUDA GPU)
-    if "numpy" in xp.__name__:
-        # using numpy, device must be cpu
-        device = "cpu"
-    elif "cupy" in xp.__name__:
-        # using cupy, only cuda devices are possible
-        device = xp.cuda.Device(0)
-    elif "torch" in xp.__name__:
-        # using torch valid choices are 'cpu' or 'cuda'
-        device = "cuda"
+    try:
+        # Check which device is available and set it accordingly
+        if torch.cuda.is_available():
+            device = torch.device("cuda")
+            num_gpus = torch.cuda.device_count()
+            print(f"Using CUDA with {num_gpus} GPU(s)...")
+            # Empty the cache to avoid memory issues
+            torch.cuda.empty_cache()
+    
+        # elif torch.backends.mps.is_available(): # TODO look at this later
+        #     device = torch.device("mps")
+        #     print("Using MPS (Metal Performance Shaders)...")
+        else:
+            device = torch.device("cpu")
+            print("Using CPU...")
+    # If an error occurs, default to CPU
+    except Exception as e:
+        device = torch.device("cpu")
+        print(f"Error initializing device: {e}. Defaulting to CPU.")
 
     num_epochs = 30
     n_imgs = 500
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('--pool', type=bool, default=False)
-    parser.add_argument('--include_global', type=bool, default=False)
     parser.add_argument('--model_type', type=str, default=None)
     args = parser.parse_args()
 
