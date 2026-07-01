@@ -241,14 +241,20 @@ class GLMNetwork(nn.Module):
         'flatten'  -> original GLMModule (detector dim flattened into GNN features)
         'perpixel' -> GLMModulePerPixel (detector dim kept as a batch axis)
 
-    forward() accepts either shape:
-        (R, V, P)        -> single sinogram                 (legacy / eval path)
-        (B, R, V, P)     -> batched sinograms from the loader
+    forward() accepts:
+        (R, V, P)          -> single sinogram, c_in == 1          (eval path)
+        (B, R, V, P)       -> batched sinograms, c_in == 1        (denoiser)
+        (B, C_in, R, V, P) -> batched with channels              (LPD dual layer)
+    and returns the same layout (the channel axis is kept whenever the input was
+    5D or c_out > 1).
 
-    Batching uses a disjoint-union graph: B copies of the scanner graph stacked
-    with node offsets b*N, so the message passing never crosses samples. Pass the
-    single-sample edge tensors from GraphBuilder; the network tiles them for the
-    actual batch size, so a smaller final batch is handled automatically.
+    Graph handling: pass the edge tensors either to forward(), OR once at
+    construction (they are registered as buffers and move with .to(device)). The
+    latter lets the module be called as layer(x) with no extra args -- required
+    inside LPD, which invokes every dual/primal layer uniformly as layer(tensor).
+
+    Batching uses a disjoint-union graph (B copies offset by b*N), so message
+    passing never crosses samples; a smaller final batch is handled automatically.
     """
 
     def __init__(self, R, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
@@ -259,6 +265,11 @@ class GLMNetwork(nn.Module):
 
         self.c_out = c_out
         self.include_global = include_global
+
+        # cache for the tiled (disjoint-union) edges, keyed by batch size.
+        # reset automatically if the source graph / device changes (see _tiled_edges).
+        self._edge_cache = {}
+        self._edge_sig = None
 
         # optionally hold the graph internally so forward(x) needs only x.
         # buffers are non-persistent: geometry isn't saved in the checkpoint.
@@ -284,7 +295,32 @@ class GLMNetwork(nn.Module):
 
         self.glm_modules = nn.ModuleList(modules)
 
-    def forward(self, x, edge_index_local=None, edge_index_global=None, edge_weight_local=None, edge_weight_global=None):
+    def _tiled_edges(self, eil, ewl, eig, ewg, N, B):
+        """
+        Return the disjoint-union edges for batch size B, tiling the single-sample
+        graph only when needed. Cached per B; the cache is invalidated whenever the
+        source local edge tensor (identity or device) changes, so moving the model
+        with .to(device) or swapping the graph resets it safely.
+        """
+        use_global = (self.include_global and eig is not None and eig.numel() > 0)
+        sig = (eil.data_ptr(), str(eil.device), eig.data_ptr() if use_global else None)
+        if self._edge_sig != sig:
+            self._edge_sig = sig
+            self._edge_cache = {}
+
+        cached = self._edge_cache.get(B)
+        if cached is None:
+            el, ewl_t = batch_graph(eil, ewl, N, B)
+            if use_global:
+                eg, ewg_t = batch_graph(eig, ewg, N, B)
+            else:
+                eg, ewg_t = eig, ewg
+            cached = (el, ewl_t, eg, ewg_t)
+            self._edge_cache[B] = cached
+        return cached
+
+    def forward(self, x, edge_index_local=None, edge_index_global=None,
+                edge_weight_local=None, edge_weight_global=None):
 
         # resolve graph: explicit args win, else fall back to stored buffers
         if edge_index_local is None and self._has_graph:
@@ -310,12 +346,10 @@ class GLMNetwork(nn.Module):
             )
 
         N = V * P
-        # build the disjoint-union graph once; all modules reuse it
-        el, ewl = batch_graph(edge_index_local, edge_weight_local, N, B)
-        if self.include_global and edge_index_global is not None and edge_index_global.numel() > 0:
-            eg, ewg = batch_graph(edge_index_global, edge_weight_global, N, B)
-        else:
-            eg, ewg = edge_index_global, edge_weight_global
+        el, ewl, eg, ewg = self._tiled_edges(
+            edge_index_local, edge_weight_local,
+            edge_index_global, edge_weight_global, N, B,
+        )
 
         for module in self.glm_modules:
             x = module(x, el, eg, ewl, ewg)
