@@ -73,13 +73,13 @@ class LPD(nn.Module):
         if self.use_3d:
             h = self.dual_layers[0](g)
             f = self.primal_layers[0](
-                self.proj_layer(h.float(), self.projector, use_adjoint=True) / self.normalization_value
+                self.proj_layer(h.float(), self.projector, True) / self.normalization_value
             )
         else:
             h = self._to3D_dual(self.dual_layers[0](self._to2D_dual(g)))
             f = self._to3D_primal(self.primal_layers[0](
                 self._to2D_primal(
-                    self.proj_layer(h.float(), self.projector, use_adjoint=True) / self.normalization_value
+                    self.proj_layer(h.float(), self.projector, True) / self.normalization_value
                 )
             ))
 
@@ -91,25 +91,25 @@ class LPD(nn.Module):
         for i in range(1, self.n_iter):
 
             # Dual concatenation and update
-            h_f = self.proj_layer(f.float(), self.projector, use_adjoint=False)
+            h_f = self.proj_layer(f.float(), self.projector, False)
             sinos.append(h_f)
 
             if self.use_3d:
-                h += self.dual_layers[i](torch.cat(sinos, dim=1))
+                h = h + self.dual_layers[i](torch.cat(sinos, dim=1))
 
             else:
-                h += self._to3D_dual(
+                h = h + self._to3D_dual(
                     self.dual_layers[i](self._to2D_dual(torch.cat(sinos, dim=1)))
                 )
 
             # Primal concatenation and update
-            f_g = self.proj_layer(h.float(), self.projector, use_adjoint=True) / self.normalization_value
+            f_g = self.proj_layer(h.float(), self.projector, True) / self.normalization_value
             images.append(f_g)
 
             if self.use_3d:
-                f += self.primal_layers[i](torch.cat(images, dim=1))
+                f = f + self.primal_layers[i](torch.cat(images, dim=1))
             else:
-                f += self._to3D_primal(
+                f = f + self._to3D_primal(
                     self.primal_layers[i](self._to2D_primal(torch.cat(images, dim=1)))
                 )
 

@@ -265,15 +265,9 @@ class GLMNetwork(nn.Module):
         self._has_graph = local_edge_index is not None
         if self._has_graph:
             self.register_buffer('_lei', local_edge_index, persistent=False)
-            self._lew = None
-            self._gei = None
-            self._gew = None
-            if local_edge_weight is not None:
-                self.register_buffer('_lew', local_edge_weight, persistent=False)
-            if global_edge_index is not None:
-                self.register_buffer('_gei', global_edge_index, persistent=False)
-            if global_edge_weight is not None:
-                self.register_buffer('_gew', global_edge_weight, persistent=False)
+            self.register_buffer('_lew', local_edge_weight, persistent=False)
+            self.register_buffer('_gei', global_edge_index, persistent=False)
+            self.register_buffer('_gew', global_edge_weight, persistent=False)
 
         if variant == 'flatten':
             Module = GLMModule

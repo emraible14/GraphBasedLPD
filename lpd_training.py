@@ -86,7 +86,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
     return sino, x_noisy, img_blur
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, output_path,
-                            epoch_number, num_epochs, running_loss, sl_loss, show=False):
+                            epoch_number, num_epochs, n_imgs, running_loss, sl_loss, show=False):
     """Image-domain view: noisy input sinogram, LPD reconstruction, ground truth, error."""
     img_clean = np.squeeze(img_clean.detach().float().cpu().numpy())     # (W, D, H)
     recon = np.squeeze(recon.detach().float().cpu().numpy())             # (W, D, H)
@@ -118,7 +118,7 @@ def show_lpd_reconstruction(img_clean, sino_noisy, recon, output_path,
     if show:
         plt.show()
     else:
-        plt.savefig(f'{output_path}/recon_epoch_{epoch_number + 1}_of_{num_epochs}.png', dpi=200)
+        plt.savefig(f'{output_path}/recon_epoch_{epoch_number + 1}_of_{num_epochs}_{n_imgs}_imgs.png', dpi=200)
     plt.close()
 
 def init_logger(output_path: str):
@@ -273,7 +273,7 @@ class EarlyStopper:
         return False
 
 
-def train(device, num_epochs, model_type):
+def train(device, num_epochs, n_imgs, model_type):
     # LPD parameters
     NUM_LPD_ITERATIONS: int = 3
 
@@ -284,8 +284,8 @@ def train(device, num_epochs, model_type):
     SAVE_OUTPUT: bool = True
 
     # Dataset parameters
-    BATCH_SIZE: int = 6
-    N_IMGS: int = 500
+    BATCH_SIZE: int = 1
+    N_IMGS: int = n_imgs
     # Noise and blur parameters
     NOISE_INTERVAL: tuple = [0.1, 1.2]
     KERNEL_SIZE: int = 5
@@ -353,7 +353,7 @@ def train(device, num_epochs, model_type):
         model.train()
 
         for batch, data in enumerate(data_loader):
-            logger.info(f"{epoch + 1}/{num_epochs} - batch {batch + 1}/{len(data_loader)}")
+            # logger.info(f"{epoch + 1}/{num_epochs} - batch {batch + 1}/{len(data_loader)}")
 
             sino_noisy, sino_clean, img_clean = data    # sino (B,R,V,P), img (B,W,D,H)
 
@@ -409,7 +409,7 @@ def train(device, num_epochs, model_type):
             sl_loss = loss_fn(output_img_sl.squeeze(0), img_sl).item()
             logger.info(f"Shepp-Logan Loss: {sl_loss:.6f}")
             show_lpd_reconstruction(img_sl, x_noisy_sl, output_img_sl, output_path,
-                                    epoch, num_epochs, running_loss, sl_loss)
+                                    epoch, num_epochs, n_imgs, running_loss, sl_loss)
             
         if USE_EARLY_STOPPING and epoch > 100:
             if early_stopper.early_stop(running_loss, model, weights_path):
@@ -423,7 +423,7 @@ def train(device, num_epochs, model_type):
     sl_loss = loss_fn(output_img_sl.squeeze(0), img_sl).item()
     logger.info(f"Final Shepp-Logan Loss: {sl_loss:.6f}")
     show_lpd_reconstruction(img_sl, x_noisy_sl, output_img_sl, output_path,
-                            epoch, num_epochs, running_loss, sl_loss)
+                            epoch, num_epochs, n_imgs, running_loss, sl_loss)
 
     if SAVE_OUTPUT:
         if not USE_EARLY_STOPPING:
@@ -455,10 +455,12 @@ if __name__ == "__main__":
         device = torch.device("cpu")
         print(f"Error initializing device: {e}. Defaulting to CPU.")
 
-    num_epochs = 30
+    # parser = argparse.ArgumentParser()
+    # parser.add_argument('--model_type', type=str, default='Unet3D')
+    # args = parser.parse_args()
 
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--model_type', type=str, default='Unet3D')
-    args = parser.parse_args()
-
+    train(device, num_epochs=30, n_imgs=300, model_type="Unet3D")
+    train(device, num_epochs=30, n_imgs=300, model_type="GLM")
+    train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
+    train(device, num_epochs=30, n_imgs=600, model_type="GLM")
     train(device, num_epochs=num_epochs, model_type=args.model_type)

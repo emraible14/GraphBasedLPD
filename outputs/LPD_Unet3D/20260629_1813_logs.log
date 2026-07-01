@@ -1,0 +1,4 @@
+2026-06-29 18:13:37 | INFO | Saving logs to outputs/LPD_Unet3D/20260629_1813_logs.log...
+2026-06-29 18:13:37 | INFO | Model - LPD Unet3D - Epochs - 1 - Images - 50
+2026-06-29 18:13:42 | INFO | Unet3D - number of parameters: 38,527,686
+2026-06-29 18:13:45 | INFO | 1/1 - batch 1/50
