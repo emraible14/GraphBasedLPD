@@ -80,14 +80,14 @@ class MiniPETScanner(Scanner):
     # MiniPet-3 Geometry parameters - taken from definitions in Simone Bonino's repo
     IMG_WIDTH: int = 147
     IMG_HEIGHT: int = 147
-    IMG_DEPTH: int = 35
+    IMG_DEPTH: int = 21
 
     RADIUS: float = 211 / 2 - 2
     NUM_SIDES: int = 12
     NUM_LOR_ENDPOINTS_PER_SIDE: int = 35
     LOR_SPACING: float = 211 * torch.pi / (NUM_LOR_ENDPOINTS_PER_SIDE * 12)
     DISTANCE_BETWEEN_RINGS: float = 20
-    NUM_RINGS: int = 35
+    NUM_RINGS: int = IMG_DEPTH
     SYMMETRY_AXIS: int = 1
 
     # LOR parameters

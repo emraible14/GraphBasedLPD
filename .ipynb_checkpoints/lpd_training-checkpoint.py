@@ -15,7 +15,7 @@ from tqdm import tqdm
 from loguru import logger
 
 from models.lpd import LPD
-from models.unet import UNet3D
+from models.unet import UNet3D, UNet2D
 from utils.scanners import MiniPETScanner
 
 from torch.optim.adamw import AdamW
@@ -153,22 +153,42 @@ def init_logger(output_path: str):
     logger.info(f"Saving logs to {log_file}...")
 
 def init_model(model_type: str, n_iter: int, scan: Scanner, device):
-    # Primal layers will always be Unet3D
-    primal_layers = nn.ModuleList(
-        [
-            UNet3D(
-                in_channels=i + 1,
-                out_channels=1,
-                num_layers=3,
-                features_start=32,
-                kernel_size=3,
-                activation=nn.ReLU,
-                normalization=nn.BatchNorm3d,
-                dual=False,
-            )
-            for i in range(n_iter)
-        ]
-    )
+    # Primal layers will always be Unet, either 2D or 3D
+    if model_type == 'Unet3D' or model_type == 'GLM':
+        primal_layers = nn.ModuleList(
+            [
+                UNet3D(
+                    in_channels=i + 1,
+                    out_channels=1,
+                    num_layers=3,
+                    features_start=32,
+                    kernel_size=3,
+                    activation=nn.ReLU,
+                    normalization=nn.BatchNorm3d,
+                    dual=False,
+                )
+                for i in range(n_iter)
+            ]
+        )
+    elif model_type == 'Unet2D':
+        primal_layers = nn.ModuleList(
+            [
+                UNet2D(
+                    in_channels=i + 1,
+                    out_channels=1,
+                    num_layers=3,
+                    features_start=32,
+                    kernel_size=3,
+                    activation=nn.ReLU,
+                    normalization=nn.BatchNorm2d,
+                    dual=False,
+                )
+                for i in range(n_iter)
+            ]
+        )
+    else:
+        raise ValueError(f"unknown model_type '{model_type}' (use 'Unet3D', 'Unet2d', 'GLM')")
+
 
     if model_type == 'Unet3D':
         dual_layers = nn.ModuleList(
@@ -209,12 +229,29 @@ def init_model(model_type: str, n_iter: int, scan: Scanner, device):
             )
             for i in range(n_iter)
         ])
+    elif model_type == 'Unet2D':
+        dual_layers = nn.ModuleList(
+            [
+                UNet2D(
+                    in_channels=(i + 1 if i == 0 else i + 2),
+                    out_channels=1,
+                    num_layers=3,
+                    features_start=32,
+                    kernel_size=3,
+                    activation=nn.ReLU,
+                    normalization=nn.BatchNorm2d,
+                    dual=True,
+                )
+                for i in range(n_iter)
+            ]
+        )
     else:
-        raise ValueError(f"unknown model_type '{model_type}' (use 'Unet3D' or 'GLM')")
+        raise ValueError(f"unknown model_type '{model_type}' (use 'Unet3D', 'Unet2d', 'GLM')")
 
     # Calculate the normalization value
     norm_value = (scan.proj.norm(xp, str(device))) ** 2
 
+    use_3d = (model_type != 'Unet2D')
     # Initialise the full model
     model = LPD(
         n_iter=n_iter,
@@ -222,7 +259,7 @@ def init_model(model_type: str, n_iter: int, scan: Scanner, device):
         primal_layers=primal_layers,
         dual_layers=dual_layers,
         normalization_value=norm_value,
-        use_3d=True,
+        use_3d=use_3d,
     ).to(device)
 
     # Print the number of parameters
@@ -459,8 +496,9 @@ if __name__ == "__main__":
     # parser.add_argument('--model_type', type=str, default='Unet3D')
     # args = parser.parse_args()
 
-    train(device, num_epochs=30, n_imgs=300, model_type="Unet3D")
-    train(device, num_epochs=30, n_imgs=300, model_type="GLM")
-    train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
-    train(device, num_epochs=30, n_imgs=600, model_type="GLM")
-    train(device, num_epochs=num_epochs, model_type=args.model_type)
+    train(device, num_epochs=200, n_imgs=500, model_type="Unet2D")
+    train(device, num_epochs=200, n_imgs=500, model_type="Unet3D")
+    # train(device, num_epochs=30, n_imgs=300, model_type="GLM")
+    # train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
+    # train(device, num_epochs=30, n_imgs=600, model_type="GLM")
+    # train(device, num_epochs=num_epochs, model_type=args.model_type)

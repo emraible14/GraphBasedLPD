@@ -1,0 +1,3 @@
+2026-07-01 15:26:44 | INFO | Saving logs to outputs/LPD_Unet2D/20260701_1526_logs.log...
+2026-07-01 15:26:44 | INFO | Model - LPD Unet2D - Epochs - 200 - Images - 500
+2026-07-01 15:26:46 | INFO | Unet2D - number of parameters: 12,862,278

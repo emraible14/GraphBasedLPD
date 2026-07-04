@@ -251,6 +251,7 @@ def init_model(model_type: str, n_iter: int, scan: Scanner, device):
     # Calculate the normalization value
     norm_value = (scan.proj.norm(xp, str(device))) ** 2
 
+    use_3d = (model_type != 'Unet2D')
     # Initialise the full model
     model = LPD(
         n_iter=n_iter,
@@ -258,7 +259,7 @@ def init_model(model_type: str, n_iter: int, scan: Scanner, device):
         primal_layers=primal_layers,
         dual_layers=dual_layers,
         normalization_value=norm_value,
-        use_3d=True,
+        use_3d=use_3d,
     ).to(device)
 
     # Print the number of parameters
@@ -495,8 +496,9 @@ if __name__ == "__main__":
     # parser.add_argument('--model_type', type=str, default='Unet3D')
     # args = parser.parse_args()
 
-    train(device, num_epochs=30, n_imgs=300, model_type="Unet3D")
-    train(device, num_epochs=30, n_imgs=300, model_type="GLM")
-    train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
-    train(device, num_epochs=30, n_imgs=600, model_type="GLM")
-    train(device, num_epochs=num_epochs, model_type=args.model_type)
+    train(device, num_epochs=200, n_imgs=500, model_type="Unet2D")
+    train(device, num_epochs=200, n_imgs=500, model_type="Unet3D")
+    # train(device, num_epochs=30, n_imgs=300, model_type="GLM")
+    # train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
+    # train(device, num_epochs=30, n_imgs=600, model_type="GLM")
+    # train(device, num_epochs=num_epochs, model_type=args.model_type)
