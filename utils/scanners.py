@@ -80,7 +80,7 @@ class MiniPETScanner(Scanner):
     # MiniPet-3 Geometry parameters - taken from definitions in Simone Bonino's repo
     IMG_WIDTH: int = 147
     IMG_HEIGHT: int = 147
-    IMG_DEPTH: int = 21
+    IMG_DEPTH: int = 35
 
     RADIUS: float = 211 / 2 - 2
     NUM_SIDES: int = 12

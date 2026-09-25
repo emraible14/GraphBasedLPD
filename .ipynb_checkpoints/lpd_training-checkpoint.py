@@ -496,7 +496,7 @@ if __name__ == "__main__":
     # parser.add_argument('--model_type', type=str, default='Unet3D')
     # args = parser.parse_args()
 
-    train(device, num_epochs=200, n_imgs=500, model_type="Unet2D")
+    # train(device, num_epochs=200, n_imgs=500, model_type="Unet2D")
     train(device, num_epochs=200, n_imgs=500, model_type="Unet3D")
     # train(device, num_epochs=30, n_imgs=300, model_type="GLM")
     # train(device, num_epochs=30, n_imgs=600, model_type="Unet3D")
