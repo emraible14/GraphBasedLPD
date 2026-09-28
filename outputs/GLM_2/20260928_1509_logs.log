@@ -1,0 +1,12 @@
+2026-09-28 15:09:50 | INFO | Saving logs to outputs/GLM_2/20260928_1509_logs.log...
+2026-09-28 15:09:50 | INFO | Model - GLM 2 - Epochs - 5 - Images - 6
+2026-09-28 15:09:50 | INFO | local edges: torch.Size([2, 14700])
+2026-09-28 15:09:50 | INFO | global edges: torch.Size([2, 14280])
+2026-09-28 15:09:50 | INFO | Model number of parameters: 5,673
+2026-09-28 15:10:00 | INFO | Epoch 0, Loss: 78.481094
+2026-09-28 15:10:02 | INFO | Shepp-Logan Loss: 105.180710
+2026-09-28 15:10:12 | INFO | Epoch 1, Loss: 143.302292
+2026-09-28 15:10:23 | INFO | Epoch 2, Loss: 198.458786
+2026-09-28 15:10:32 | INFO | Epoch 3, Loss: 119.993179
+2026-09-28 15:10:42 | INFO | Epoch 4, Loss: 130.214157
+2026-09-28 15:10:44 | INFO | Shepp-Logan Loss: 105.180298
