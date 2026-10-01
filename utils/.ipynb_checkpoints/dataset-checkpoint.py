@@ -9,7 +9,6 @@ from torchvision import transforms
 from torch.utils.data import Dataset	
 from torchvision.transforms import functional as F
 from torch_geometric.data import Dataset as GraphDataset, Data
-from utils.graph_builder import GraphBuilder
 
 import os
 
@@ -26,6 +25,8 @@ class RandomEllipsoids(Dataset):
         noise_interval: tuple = (0.1, 1.2),
         kernel_size: int = 5,
         sigma: float = 2.0,
+        seed: int = 0,
+        fixed: bool = False,
     ):
         """Initialise the MixedShapes dataset.
 
@@ -39,13 +40,16 @@ class RandomEllipsoids(Dataset):
             n_shapes: int, optional
                 The number of shapes to generate in the image. Defaults to 10.
             noise_interval: tuple, optional
-                The interval for the Poisson noise. Defaults to (0.0, 1.0) (no noise).
+                The interval for the Poisson noise. Defaults to (0.1, 1.2) (no noise).
             kernel_size: int, optional
                 The size of the Gaussian blur kernel. Defaults to 5.
             sigma: float, optional
                 The standard deviation of the Gaussian blur kernel. Defaults to 2.0.
         """
-
+        self.seed, self.fixed = seed, fixed
+        self.rng = np.random.default_rng(seed)
+        self.torch_gen = torch.Generator(device=device).manual_seed(seed)
+        
         self.device = device
         self.projector = projector
 
@@ -71,7 +75,7 @@ class RandomEllipsoids(Dataset):
         self.sigma = sigma
 
     
-    def __getitem__(self, _) -> tuple:
+    def __getitem__(self, idx) -> tuple:
         """Generates a single 3D random ellipsoid phantom.
 
         Args:
@@ -80,6 +84,10 @@ class RandomEllipsoids(Dataset):
         Returns:
             Tuple: The generated sinogram and the image tensors.
         """
+        if self.fixed:   # sample idx is identical every time it is loaded
+            self.rng = np.random.default_rng((self.seed, idx))
+            self.torch_gen = torch.Generator(device=self.device).manual_seed(self.seed * 1_000_003 + idx)
+        
         sino_noisy, sino_clean, img = self.generate_shapes()
 
         return sino_noisy, sino_clean, img
@@ -95,21 +103,21 @@ class RandomEllipsoids(Dataset):
     def generate_3d_ellipsoids(self):
         dim = 3
 
-        num = np.random.poisson(self.n_shapes)
-        value = np.random.rand(num)
-        angles = np.random.rand(dim, num) * 2 * np.pi
-        centers = np.random.rand(dim, num) - 0.5
-        axes = np.random.exponential(scale=self.axes_scale, size=(dim, num))
+        num = self.rng.poisson(self.n_shapes)
+        value = self.rng.random(num)
+        angles = self.rng.random((dim, num)) * 2 * np.pi
+        centers = self.rng.random((dim, num)) - 0.5
+        axes = self.rng.exponential(scale=self.axes_scale, size=(dim, num))
 
 
         ellipsoid_params = np.vstack((value, axes, centers, angles)).T
         ellipsoids = odl.phantom.geometric.ellipsoid_phantom(self.space, ellipsoid_params).asarray()
 
         if self.negative_scale is not None:
-            value = np.random.rand(num)
-            angles = np.random.rand(dim, num)* 2 *np.pi
-            centers = np.random.rand(dim, num) - 0.5
-            axes = np.random.exponential(scale=self.axes_scale * self.negative_scale, size=(dim, num))
+            value = self.rng.random(num)
+            angles = self.rng.random((dim, num))* 2 *np.pi
+            centers = self.rng.random((dim, num)) - 0.5
+            axes = self.rng.exponential(scale=self.axes_scale * self.negative_scale, size=(dim, num))
 
             ellipsoid_params = np.vstack((value, axes, centers, angles)).T
             negative_ellipsoids = -odl.phantom.geometric.ellipsoid_phantom(self.space, ellipsoid_params).asarray()
@@ -149,47 +157,10 @@ class RandomEllipsoids(Dataset):
 
         # Add Poisson noise to the sinogram
         if self.noise_interval[1] > 0:
-            noise_level = np.random.uniform(*self.noise_interval)
+            noise_level = self.rng.uniform(*self.noise_interval)
             # Clamp the sinogram to be non-negative
             sino_noisy = torch.clamp_min(sino_blur, 0)
             # Add Poisson noise
-            sino_noisy = torch.poisson(sino_noisy / noise_level) * noise_level
+            sino_noisy = torch.poisson(sino_noisy / noise_level, generator=self.torch_gen) * noise_level
 
         return (sino_noisy, sino_blur, image_blur)
-
-
-class GraphEllipsoids(GraphDataset):
-    def __init__(self, base_dataset: Dataset, graph_builder: GraphBuilder, include_global=False):
-        self.base: Dataset = base_dataset
-        self.graph_builder: GraphBuilder = graph_builder
-        self.include_global: bool = include_global
-
-    def len(self):
-        return len(self.base)
-
-    def _sino_to_graph(self, sino):
-        R, V, P = sino.shape
-        N = V * P               # node features
-
-        x = sino.permute(1, 2, 0).reshape(N, R)
-
-        data = Data(
-            x=x,
-            edge_index=self.graph_builder.local_edge_index,
-            edge_weight=self.graph_builder.local_edge_weight
-        )
-
-        # optional global graph
-        if self.include_global is not None:
-            data.global_edge_index = self.graph_builder.global_edge_index
-            data.global_edge_weight = self.graph_builder.global_edge_weight
-
-        return data
-
-    def get(self, idx):
-        sino_noisy, sino_clean, _ = self.base[idx]
-
-        data = self._sino_to_graph(sino_noisy)
-        data.y = sino_clean.permute(1, 2, 0).reshape(-1, sino_clean.shape[0])
-
-        return data

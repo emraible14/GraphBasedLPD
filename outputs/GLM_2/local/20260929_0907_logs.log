@@ -1,7 +1,0 @@
-2026-09-29 09:07:13 | INFO | Saving logs to outputs/GLM_2/local/20260929_0907_logs.log...
-2026-09-29 09:07:13 | INFO | Model - GLM 2 - Graph - local - Epochs - 100 - Images - 500
-2026-09-29 09:07:13 | INFO | SinoGraph[local]: 210 views x 35 planes = 7350 nodes, 14700 edges (70 wrap), in-degree 2-2
-2026-09-29 09:07:13 | INFO | Wrap check (flip should be ~adjacent_views, << no_flip): {'flip': 1.5807263851165771, 'no_flip': 42.53111267089844, 'adjacent_views': 0.39843127131462097}
-2026-09-29 09:07:13 | INFO | Model number of parameters: 5,673
-2026-09-29 13:18:34 | INFO | Epoch 0, Loss: 120.087829
-2026-09-29 13:18:35 | INFO | Shepp-Logan Loss: 103.821281

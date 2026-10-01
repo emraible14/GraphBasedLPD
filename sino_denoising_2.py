@@ -110,9 +110,10 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
         n_imgs=N_IMGS,
         noise_interval=NOISE_INTERVAL,
         kernel_size=KERNEL_SIZE,
-        sigma=SIGMA
+        sigma=SIGMA,
+        seed=seed
     )
-    data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=True)
+    data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=False)
  
     model = GLMNetwork(c_hidden=16,
                        kernel_size=7,
@@ -164,7 +165,23 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
                       x_pred_sl,
                       sino_slice, img_slice,
                       num_epochs, output_path, n_imgs, sl_loss=sl_loss, running_loss=running_loss, epoch_number=epoch_number)
- 
+
+    val_dataset = RandomEllipsoids(device, projector=scan.proj, n_imgs=100, noise_interval=NOISE_INTERVAL,
+                               kernel_size=KERNEL_SIZE, sigma=SIGMA, seed=seed + 1, fixed=True)
+    val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False)
+    
+    @torch.no_grad()
+    def val_loss():
+        model.eval()
+        total = 0.0
+        for sino_noisy, sino_clean, _ in val_loader:
+            pred = model(sino_noisy.float().unsqueeze(1), **graph.as_kwargs()).squeeze(1)
+            total += loss_fn(pred, sino_clean.float()).item()
+        model.train()
+        return total / len(val_loader)
+
+    min_val_loss = float('inf')
+    
     for epoch in tqdm(range(num_epochs)):
         model.train()
         running_loss = 0.0
@@ -206,8 +223,12 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
             running_loss += loss.item()
  
         running_loss /= len(data_loader)
-        logger.info(f"Epoch {epoch}, Loss: {running_loss:.6f}")
- 
+        curr_val_loss = val_loss()
+        logger.info(f"Epoch {epoch}, Loss: {running_loss:.6f}, Validation Loss: {curr_val_loss:.6f}")
+        if curr_val_loss < min_val_loss:
+            min_val_loss = curr_val_loss
+            torch.save(model.state_dict(), f"{output_path}/{file_name}_best_val_weights.pt")            
+
         if epoch % 5 == 0:
             eval_shepp_logan(epoch)
 
@@ -243,7 +264,7 @@ if __name__ == "__main__":
         device = torch.device("cpu")
         print(f"Error initializing device: {e}. Defaulting to CPU.")   
  
-    num_epochs = 200
+    num_epochs = 2
     n_imgs = 500
  
     parser = argparse.ArgumentParser()
