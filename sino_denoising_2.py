@@ -5,7 +5,8 @@ import os
 from utils.dataset import RandomEllipsoids
 import argparse
 from tqdm import tqdm
- 
+import numpy as np, random
+
  
 from loguru import logger
  
@@ -64,6 +65,8 @@ def show_denoiser(img, x, x_noisy, x_pred, sino_slice, img_slice, num_epochs, ou
 
 
 def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
+    np.random.seed(seed)
+    random.seed(seed)
     torch.manual_seed(seed)
     if device.type == "cuda":
         torch.cuda.manual_seed_all(seed)
