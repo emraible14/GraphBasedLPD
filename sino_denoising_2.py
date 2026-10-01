@@ -1,13 +1,8 @@
-import array_api_compat.numpy as xp
 import torch
 import torch.nn as nn
-import odl
-from einops import rearrange
-from torchvision.transforms import functional as F
 import sys
 import os
 from utils.dataset import RandomEllipsoids
-import time
 import argparse
 from tqdm import tqdm
  
@@ -17,61 +12,12 @@ from loguru import logger
 sys.path.append(os.getcwd())
  
 import matplotlib.pyplot as plt
-from utils.scanners import Scanner, MiniPETScanner
-from utils.plots import plot_img, plot_sino
-from utils.sino_graph import build_graph, check_wrap, MODES
+from utils.scanners import MiniPETScanner, SmallPETScanner
+from utils.sino_graph import build_graph, check_wrap, MODES, AXIAL
+from utils.training_utils import EarlyStopper, init_logger, get_shepp_logan_sino, get_vram
 from models.glm2 import GLMNetwork
 from torch.utils.data import DataLoader
 from torch.nn.utils import clip_grad_norm_
- 
- 
-def get_shepp_logan_sino(scan: Scanner, device):
-    # Create shepp-logan phantom
-    # Create a 3D uniform space
-    uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
-        min_pt=(0.0, -20.0, -20.0),
-        max_pt=(0.5, 20.0, 20.0),
-        shape=(
-            scan.IMG_WIDTH,
-            scan.IMG_HEIGHT,
-            scan.IMG_DEPTH * 2,
-        ),  # double the depth to have enough space for the central slices
-        dtype="float64",
-    )
- 
-    # Create a 3D Shepp-Logan phantom and convert it to a PyTorch tensor
-    sl_phantom: odl.DiscretizedSpaceElement = odl.phantom.shepp_logan(
-        space=uniform_space, modified=True
-    )
- 
-    # Get the central slices of the Shepp-Logan phantom
-    slice_start = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1
-    slice_end = scan.IMG_DEPTH + scan.IMG_DEPTH // 2
-    img: torch.Tensor = rearrange(
-        torch.tensor(sl_phantom, dtype=torch.float64).to(device).flip(1),
-        "w h d -> h d w",
-    )[:, slice_start:slice_end, :]
- 
-    # Normalise the Shepp-Logan phantom
-    img = torch.clamp(img, 0, 1)
- 
-    # Apply Gaussian blur to the image
-    img_blur = F.gaussian_blur(
-        img,
-        kernel_size=5,
-        sigma=2.0,
-    )
- 
-    # Foward project the Shepp-Logan phantom to obtain the sinogram
-    sino: torch.Tensor = scan.proj(img_blur)
- 
-    # Clamp the sinogram to be non-negative
-    x_noisy = torch.clamp_min(sino, 0)
-    # Add Poisson noise, noise_level 0,.5
-    x_noisy = torch.poisson(x_noisy / 0.5) * 0.5
- 
-    # FIX: model weights are float32, the phantom is float64
-    return sino.float(), x_noisy.float(), img_blur.float()
  
  
 @torch.no_grad()  # FIX: evaluation must not build an autograd graph
@@ -83,7 +29,7 @@ def denoise_single(model, sino, graph):
     model.train(was_training)
     return out
  
-def show_denoiser(img, x, x_noisy, x_pred, num_epochs, output_path, n_imgs, sl_loss, running_loss, epoch_number, graph, show=False):
+def show_denoiser(img, x, x_noisy, x_pred, sino_slice, img_slice, num_epochs, output_path, n_imgs, sl_loss, running_loss, epoch_number, show=False):
     img = img.detach().float().cpu().numpy()
     x = x.detach().float().cpu().numpy()
     x_noisy = x_noisy.detach().float().cpu().numpy()
@@ -91,9 +37,6 @@ def show_denoiser(img, x, x_noisy, x_pred, num_epochs, output_path, n_imgs, sl_l
  
     plt.figure(figsize=(15, 4))
     plt.suptitle(f'Model running loss: {running_loss:.6f}')
- 
-    img_slice = min(20, img.shape[1] - 1)
-    sino_slice = x.shape[2] // 2
  
     plt.subplot(1, 4, 1)
     plt.imshow(img[:, img_slice, :], aspect='auto', cmap='bone')
@@ -118,100 +61,56 @@ def show_denoiser(img, x, x_noisy, x_pred, num_epochs, output_path, n_imgs, sl_l
  
         plt.savefig(f'{output_path}/epochs_{str(epoch_number+1)}_{str(num_epochs)}_nimgs_{str(n_imgs)}', dpi=300)
     plt.close()
- 
-def show_image_slices(img):
-    img = img.cpu().numpy()
-    print('image shape: ', img.shape)
- 
-    h, d, w = img.shape
- 
-    fig, axes = plt.subplots(1, 3, figsize=(12, 4))
- 
-    axes[0].imshow(img[h // 2, :, :], cmap="gray")
-    axes[0].set_title("Sagittal")
- 
-    axes[1].imshow(img[:, d // 2, :], cmap="gray")
-    axes[1].set_title("Coronal")
- 
-    axes[2].imshow(img[:, :, w // 2], cmap="gray")
-    axes[2].set_title("Axial")
- 
-    for ax in axes:
-        ax.axis("off")
- 
-    plt.tight_layout()
-    plt.show()
- 
-def get_vram() -> str:
-    """Get the available VRAM.
-
-    Returns:
-        str: The used VRAM / the total VRAM
-    """
-    string = "| VRAM: N/A"
-    if torch.cuda.is_available():
-        free = torch.cuda.mem_get_info()[0] / 1024**3
-        total = torch.cuda.mem_get_info()[1] / 1024**3
-        string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
-    return string
 
 
-def train(device, num_epochs, n_imgs, graph_mode):
+def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+
+    # Training parameters
     WEIGHT_DECAY: float = 1.0e-2
     LEARNING_RATE: float = 1.0e-4
+    USE_EARLY_STOPPING: bool = False
+
+    # Dataset parameters
+    BATCH_SIZE: int = 6
+    N_IMGS: int = n_imgs
+    # Noise and blur parameters
+    NOISE_INTERVAL: tuple = [0.1, 1.2]
+    KERNEL_SIZE: int = 5
+    SIGMA: float = 2.0
  
-    output_path = f"outputs/GLM_2/{graph_mode}"   # one folder per graph
+    scan = SmallPETScanner(device)
+
+    tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
+    output_path = f"outputs/GLM_2/{tag}/" + (graph_mode if graph_mode == "local" else f"{graph_mode}_{axial}")
+
     if not os.path.exists(output_path):
         os.makedirs(output_path)
  
-    logger.remove() # remove any existing logger
-    log_format = "{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}"
+    file_name = init_logger(output_path)
+    weights_path = f"{output_path}/{file_name}_weights.pt"
+
+    logger.info(f"Model - GLM 2 - Graph - {graph_mode} - Epochs - {str(num_epochs)} - Images - {str(N_IMGS)}")
  
-    # Add the logger to the console and the file
-    logger.add(
-        sink=sys.stderr,
-        level="DEBUG",
-        format=log_format,
-        colorize=True,
-        backtrace=True,
-        diagnose=True,
-    )
-    # Log the initialisation
-    logger.info("Initialised logger.")
-    file_name = time.strftime("%Y%m%d_%H%M")
  
-    log_file = f"{output_path}/{file_name}_logs.log"
- 
-    logger.add(
-        sink=log_file,
-        level="DEBUG",
-        format=log_format,
-        colorize=False,
-        backtrace=True,
-        diagnose=True,
-    )
-    # Log the log file path
-    logger.info(f"Saving logs to {log_file}...")
-    logger.info(f"Model - GLM 2 - Graph - {graph_mode} - Epochs - {str(num_epochs)} - Images - {str(n_imgs)}")
- 
-    scan = MiniPETScanner(device)
- 
-    # FIX: one graph (incl. edge_flip) used for training and all evaluations
-    graph = build_graph(scan, graph_mode)
+    # build graph
+    graph = build_graph(scan, graph_mode, axial)
     logger.info(graph.summary())
-    logger.info(f"Wrap check (flip should be ~adjacent_views, << no_flip): {check_wrap(scan)}")
+    logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
  
-    # dataset
-    # Create the synthetic dataset
+    # build dataset
     synthetic_dataset = RandomEllipsoids(
         device,
         projector=scan.proj,
-        n_imgs=n_imgs,
+        n_imgs=N_IMGS,
+        noise_interval=NOISE_INTERVAL,
+        kernel_size=KERNEL_SIZE,
+        sigma=SIGMA
     )
-    # TODO: consider adjusting batch size and number of workers?
-    data_loader = DataLoader(synthetic_dataset, batch_size=6, shuffle=False)
+    data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=True)
  
-    # training
     model = GLMNetwork(c_hidden=16,
                        kernel_size=7,
                        num_modules=3).to(device)
@@ -220,15 +119,13 @@ def train(device, num_epochs, n_imgs, graph_mode):
         f"Model number of parameters: {sum(p.numel() for p in model.parameters()):,}"
     )
  
-    # FIX: the old condition only ever tested "'weight' in name"
-    no_decay_keys = ('batchnorm', 'layernorm', 'relative_bias_table', 'pixel_position')
-    no_decay = []
-    decay = []
+    # weight decay on >1D weights only (skip biases / norm / scalar alphas)
+    decay, no_decay = [], []
     for name, param in model.named_parameters():
-        if 'weight' in name and not any(k in name for k in no_decay_keys):
-            decay.append(param)
-        else:
+        if param.ndim <= 1:
             no_decay.append(param)
+        else:
+            decay.append(param)
  
     optimizer = torch.optim.AdamW([
         {'params': decay, 'weight_decay': WEIGHT_DECAY},
@@ -241,8 +138,9 @@ def train(device, num_epochs, n_imgs, graph_mode):
  
  
     loss_fn = nn.MSELoss()
+    early_stopper = EarlyStopper(patience=20)
  
-    # FIX: float16 autocast + GradScaler only on CUDA; plain float32 on CPU
+    # float16 autocast + GradScaler only on CUDA; plain float32 on CPU
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
  
@@ -252,19 +150,29 @@ def train(device, num_epochs, n_imgs, graph_mode):
         x_pred_sl = denoise_single(model, x_noisy_sl, graph)
         sl_loss = loss_fn(x_pred_sl, x_sl).item()
         logger.info(f"Shepp-Logan Loss: {sl_loss:.6f}")
+
+        direct = (torch.as_tensor(scan.lor_desc.start_plane_index) == torch.as_tensor(scan.lor_desc.end_plane_index)).nonzero().flatten()
+        sino_slice = int(direct[len(direct) // 2])          # central direct plane
+        img_slice = scan.IMG_DEPTH // 2
+
         show_denoiser(img_sl,
                       x_sl,
                       x_noisy_sl,
                       x_pred_sl,
+                      sino_slice, img_slice,
                       num_epochs, output_path, n_imgs, sl_loss=sl_loss, running_loss=running_loss, epoch_number=epoch_number)
  
     for epoch in tqdm(range(num_epochs)):
         model.train()
         running_loss = 0.0
+
+        logger.debug(
+            f"{epoch + 1}/{num_epochs} - vram {get_vram()}"
+        )
  
         for batch, data in enumerate(data_loader):
-            sino_noisy, sino_clean, img = data      # each sino is (B, R, V, P)
-            sino_noisy = sino_noisy.float().unsqueeze(1)    # -> (B, C, R, V, P)
+            sino_noisy, sino_clean, img = data              # each sino is (B, R, V, P)
+            sino_noisy = sino_noisy.float().unsqueeze(1)    # sino -> (B, 1, R, V, P)
             sino_clean = sino_clean.float()
  
             # Zero the parameter gradients
@@ -278,9 +186,8 @@ def train(device, num_epochs, n_imgs, graph_mode):
             # Backward pass
             scaler.scale(loss).backward()
  
-            # FIX: unscale before clipping, so max_norm applies to the true gradients
+            # Gradient norm clipping - unscale before clipping, so max_norm applies to the true gradients
             scaler.unscale_(optimizer)
-            # Gradient norm clipping - #TODO not done by Anton
             max_norm = 5.0
             clip_grad_norm_(model.parameters(), max_norm)
  
@@ -300,16 +207,26 @@ def train(device, num_epochs, n_imgs, graph_mode):
  
         if epoch % 5 == 0:
             eval_shepp_logan(epoch)
+
+        if USE_EARLY_STOPPING and epoch > 20:
+            if early_stopper.early_stop(running_loss, model, weights_path):
+                print("Early stopping activated!")
+                break
  
-    # also compute at the end
+    # final evaluation
     eval_shepp_logan(epoch)
- 
-    torch.save(model.state_dict(), f"{output_path}/epochs_{str(num_epochs)}_nimgs_{str(n_imgs)}_weights.pt")
+
+    logger.debug(f"Saving model - vram {get_vram()}")
+    torch.save(model.state_dict(), weights_path)
+    logger.debug(f"Finished - vram {get_vram()}")
+
  
 if __name__ == "__main__":
+    force_cpu = True
+
     try:
         # Check which device is available and set it accordingly
-        if torch.cuda.is_available():
+        if torch.cuda.is_available() and not force_cpu:
             device = torch.device("cuda")
             num_gpus = torch.cuda.device_count()
             print(f"Using CUDA with {num_gpus} GPU(s)...")
@@ -321,16 +238,23 @@ if __name__ == "__main__":
     # If an error occurs, default to CPU
     except Exception as e:
         device = torch.device("cpu")
-        print(f"Error initializing device: {e}. Defaulting to CPU.")
+        print(f"Error initializing device: {e}. Defaulting to CPU.")   
  
-    num_epochs = 5
-    n_imgs = 5
+    num_epochs = 200
+    n_imgs = 500
  
     parser = argparse.ArgumentParser()
     parser.add_argument('--graph_mode', type=str, default='all', choices=['all', *MODES],
                         help="which graph to train on; 'all' trains one model per graph")
+    parser.add_argument('--axial', type=str, default='all', choices=['all', *AXIAL],
+                    help="which axial mode to train on, either shift, interleave, or both; 'all' trains one model per axial mode")
     args = parser.parse_args()
  
     modes = MODES if args.graph_mode == 'all' else (args.graph_mode,)
+    axial_modes = AXIAL if args.axial == 'all' else (args.axial,)
     for mode in modes:
-        train(device, num_epochs=num_epochs, n_imgs=n_imgs, graph_mode=mode)
+        if mode in ("axial", "plane"):
+            for axial in axial_modes:
+                train(device, num_epochs=num_epochs, n_imgs=n_imgs, graph_mode=mode, axial=axial)
+        else:
+            train(device, num_epochs=num_epochs, n_imgs=n_imgs, graph_mode=mode)

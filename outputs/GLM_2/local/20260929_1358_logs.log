@@ -1,0 +1,41 @@
+2026-09-29 13:58:05 | INFO | Saving logs to outputs/GLM_2/local/20260929_1358_logs.log...
+2026-09-29 13:58:05 | INFO | Model - GLM 2 - Graph - local - Epochs - 100 - Images - 500
+2026-09-29 13:58:05 | INFO | SinoGraph[local]: 210 views x 35 planes = 7350 nodes, 14700 edges (70 wrap), in-degree 2-2
+2026-09-29 13:58:05 | INFO | Wrap check (flip should be ~adjacent_views, << no_flip): {'flip': 1.5807263851165771, 'no_flip': 42.53111267089844, 'adjacent_views': 0.39843127131462097}
+2026-09-29 13:58:05 | INFO | Model number of parameters: 5,673
+2026-09-29 14:41:49 | INFO | Epoch 0, Loss: 108.925892
+2026-09-29 14:41:51 | INFO | Shepp-Logan Loss: 104.636276
+2026-09-29 15:24:54 | INFO | Epoch 1, Loss: 112.897444
+2026-09-29 16:07:47 | INFO | Epoch 2, Loss: 85.546567
+2026-09-29 16:50:16 | INFO | Epoch 3, Loss: 45.797324
+2026-09-29 17:32:57 | INFO | Epoch 4, Loss: 3.141315
+2026-09-29 18:15:25 | INFO | Epoch 5, Loss: 0.581760
+2026-09-29 18:15:27 | INFO | Shepp-Logan Loss: 0.665524
+2026-09-29 18:57:58 | INFO | Epoch 6, Loss: 0.424611
+2026-09-29 19:40:26 | INFO | Epoch 7, Loss: 0.442437
+2026-09-29 20:23:01 | INFO | Epoch 8, Loss: 0.387600
+2026-09-29 21:05:32 | INFO | Epoch 9, Loss: 0.334781
+2026-09-29 21:47:52 | INFO | Epoch 10, Loss: 0.332996
+2026-09-29 21:47:54 | INFO | Shepp-Logan Loss: 0.377272
+2026-09-29 22:30:10 | INFO | Epoch 11, Loss: 0.307983
+2026-09-29 23:12:36 | INFO | Epoch 12, Loss: 0.281082
+2026-09-29 23:54:50 | INFO | Epoch 13, Loss: 0.270091
+2026-09-30 00:37:31 | INFO | Epoch 14, Loss: 0.257744
+2026-09-30 01:19:48 | INFO | Epoch 15, Loss: 0.258545
+2026-09-30 01:19:50 | INFO | Shepp-Logan Loss: 0.291507
+2026-09-30 02:02:04 | INFO | Epoch 16, Loss: 0.245854
+2026-09-30 02:44:33 | INFO | Epoch 17, Loss: 0.253379
+2026-09-30 03:26:48 | INFO | Epoch 18, Loss: 0.248891
+2026-09-30 04:09:10 | INFO | Epoch 19, Loss: 0.246743
+2026-09-30 04:51:33 | INFO | Epoch 20, Loss: 0.257938
+2026-09-30 04:51:34 | INFO | Shepp-Logan Loss: 0.249846
+2026-09-30 05:34:04 | INFO | Epoch 21, Loss: 0.277202
+2026-09-30 06:16:26 | INFO | Epoch 22, Loss: 0.274347
+2026-09-30 06:58:54 | INFO | Epoch 23, Loss: 0.241414
+2026-09-30 09:34:23 | INFO | Epoch 24, Loss: 0.274678
+2026-09-30 10:17:45 | INFO | Epoch 25, Loss: 0.280411
+2026-09-30 10:17:47 | INFO | Shepp-Logan Loss: 0.248982
+2026-09-30 11:00:52 | INFO | Epoch 26, Loss: 0.221680
+2026-09-30 11:52:04 | INFO | Epoch 27, Loss: 0.222665
+2026-09-30 13:59:19 | INFO | Epoch 28, Loss: 0.265928
+2026-09-30 14:50:32 | INFO | Epoch 29, Loss: 0.234629

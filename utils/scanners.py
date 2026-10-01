@@ -72,7 +72,7 @@ class Scanner:
         fig = plt.figure(figsize=(8, 8), tight_layout=True)
         ax1 = fig.add_subplot(121, projection="3d")
         self.proj.show_geometry(ax1)
-        fig.show()
+        plt.show()
 
 
 class MiniPETScanner(Scanner):
@@ -99,5 +99,32 @@ class MiniPETScanner(Scanner):
     VOXEL_SIZE: tuple = (80 / IMG_WIDTH, 40 / IMG_DEPTH, 80 / IMG_HEIGHT)
 
     def __init__(self, device):
+        super().__init__(device)
+
+class SmallPETScanner(Scanner):
+    """Small test scanner for comparing graph structures (local / shift / interleave / both)."""
+
+    # Image: 40 x 17 x 40 voxels, 2 mm in-plane, 1 mm axial (half a ring pitch)
+    IMG_WIDTH: int = 40
+    IMG_HEIGHT: int = 40
+    IMG_DEPTH: int = 17
+
+    RADIUS: float = 60.0
+    NUM_SIDES: int = 12
+    NUM_LOR_ENDPOINTS_PER_SIDE: int = 12          # 144 endpoints/ring -> 72 views
+    LOR_SPACING: float = 2.6                      # ~ side length (2R tan(pi/12) ~ 32 mm) / 12
+    DISTANCE_BETWEEN_RINGS: float = 8.0           # rings at linspace(-8, 8, 9) -> 2 mm pitch
+    NUM_RINGS: int = 9
+    SYMMETRY_AXIS: int = 1
+
+    RADIAL_TRIM: int = 30
+    MAX_RING_DIFFERENCE: int = 2
+
+    IMG_SHAPE: tuple = (IMG_WIDTH, IMG_DEPTH, IMG_HEIGHT)
+    VOXEL_SIZE: tuple = (2.0, 1.0, 2.0)
+
+    def __init__(self, device, max_ring_difference: int = None):
+        if max_ring_difference is not None:
+            self.MAX_RING_DIFFERENCE = max_ring_difference   # instance override, read by Scanner.__init__
         super().__init__(device)
 
