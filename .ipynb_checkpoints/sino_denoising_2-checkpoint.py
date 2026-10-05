@@ -264,7 +264,7 @@ if __name__ == "__main__":
         device = torch.device("cpu")
         print(f"Error initializing device: {e}. Defaulting to CPU.")   
  
-    num_epochs = 2
+    num_epochs = 100
     n_imgs = 500
  
     parser = argparse.ArgumentParser()
