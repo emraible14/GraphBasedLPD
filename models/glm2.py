@@ -64,12 +64,18 @@ class GraphAggregate(MessagePassing):
                 self._cache = (edge_index, w, flip)
         return self.propagate(edge_index, x=x, edge_weight=w, edge_flip=flip)
  
+    # def message(self, x_j, edge_weight, edge_flip):
+    #     # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
+    #     if bool(edge_flip.any()):
+    #         idx = edge_flip.nonzero().squeeze(1)
+    #         wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
+    #         x_j = x_j.index_copy(1, idx, wrapped)
+    #     return x_j * edge_weight.view(1, -1, 1, 1)
     def message(self, x_j, edge_weight, edge_flip):
         # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
         if bool(edge_flip.any()):
-            idx = edge_flip.nonzero().squeeze(1)
-            wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
-            x_j = x_j.index_copy(1, idx, wrapped)
+            wrapped = _shift_bins(x_j.flip(-1), self._flip_shift)
+            x_j = torch.where(edge_flip.view(1, -1, 1, 1), wrapped, x_j)
         return x_j * edge_weight.view(1, -1, 1, 1)
  
     def reset_cache(self):

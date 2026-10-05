@@ -96,7 +96,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
             scan.IMG_HEIGHT,
             scan.IMG_DEPTH * 2,
         ),  # double the depth to have enough space for the central slices
-        dtype="float64",
+        dtype="float32",
     )
  
     # Create a 3D Shepp-Logan phantom and convert it to a PyTorch tensor
@@ -108,7 +108,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
     slice_start = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1
     slice_end = scan.IMG_DEPTH + scan.IMG_DEPTH // 2
     img: torch.Tensor = rearrange(
-        torch.tensor(sl_phantom, dtype=torch.float64).to(device).flip(1),
+        torch.tensor(sl_phantom, dtype=torch.float32).flip(1),
         "w h d -> h d w",
     )[:, slice_start:slice_end, :]
  
@@ -131,7 +131,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
     x_noisy = torch.poisson(x_noisy / 0.5) * 0.5
  
     # FIX: model weights are float32, the phantom is float64
-    return sino.float(), x_noisy.float(), img_blur.float()
+    return sino.float().to(device), x_noisy.float().to(device), img_blur.float().to(device)
 
 def get_vram() -> str:
     """Get the available VRAM.
@@ -139,9 +139,14 @@ def get_vram() -> str:
     Returns:
         str: The used VRAM / the total VRAM
     """
-    string = "| VRAM: N/A"
+    # string = "| VRAM: N/A"
+    # if torch.cuda.is_available():
+    #     free = torch.cuda.mem_get_info()[0] / 1024**3
+    #     total = torch.cuda.mem_get_info()[1] / 1024**3
+    #     string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
+
     if torch.cuda.is_available():
-        free = torch.cuda.mem_get_info()[0] / 1024**3
-        total = torch.cuda.mem_get_info()[1] / 1024**3
-        string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
-    return string
+        return f"{torch.cuda.memory_allocated() / 1e9:.2f} GB"
+    if torch.backends.mps.is_available():
+        return f"| VRAM: {torch.mps.current_allocated_memory() / 1e9:.2f} GB"
+    return "| VRAM: N/A"
