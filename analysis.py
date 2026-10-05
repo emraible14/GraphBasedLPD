@@ -1,4 +1,3 @@
-
 """
 Plot training / validation / Shepp-Logan loss from sino_denoising training logs.
  
@@ -10,13 +9,15 @@ Usage
     # several runs: three panels (train / val / Shepp-Logan), one colour per graph type
     python plot_logs.py run_a.log run_b.log run_c.log
  
-    # a directory: every *_logs.log below it is picked up
-    python plot_logs.py outputs/GLM_2/SmallPETScanner_mrd2
+    # all graph types: newest log from each of local, plane_shift, plane_interleave,
+    # plane_both, axial_shift, axial_interleave, axial_both (missing folders are skipped)
+    python plot_logs.py                                       # uses outputs/GLM_2/SmallPETScanner_mrd2
+    python plot_logs.py outputs/GLM_2/SmallPETScanner_mrd0    # another scanner folder
  
 Options
 -------
     --out FILE      where to save the figure (default: next to the log, or
-                    loss_comparison.png in the current folder for several runs)
+                    loss_comparison.png in the scanner folder for several runs)
     --linear        linear y-axis (default is log, since epoch 0 is ~100x the rest)
     --skip N        drop the first N epochs (an alternative to the log axis)
     --smooth N      N-epoch moving average on the training loss (comparison view)
@@ -42,6 +43,21 @@ COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a
 GRAPH_ORDER = ["local",
                "plane/shift", "plane/interleave", "plane/both",
                "axial/shift", "axial/interleave", "axial/both"]
+ 
+# run folders inside the scanner folder, e.g. outputs/GLM_2/SmallPETScanner_mrd2/plane_shift
+GRAPH_FOLDERS = [g.replace("/", "_") for g in GRAPH_ORDER]
+ 
+# colour groups: local = neutral grey, plane = blue family, axial = orange family.
+# Within a family: light -> mid -> dark for shift -> interleave -> both.
+GRAPH_COLORS = {
+    "local":            "#3d3d3a",
+    "plane/shift":      "#6da7ec",
+    "plane/interleave": "#2a78d6",
+    "plane/both":       "#184f95",
+    "axial/shift":      "#f29a6c",
+    "axial/interleave": "#eb6834",
+    "axial/both":       "#a8431a",
+}
  
 # secondary encoding so 7 overlapping lines stay distinguishable without colour:
 # line style by axial variant, marker by graph family
@@ -78,6 +94,8 @@ def parse_log(path: Path) -> dict:
 def graph_label(run: dict, path: Path, all_paths: list[Path], all_runs: list[dict]) -> str:
     """Label by graph type (e.g. 'plane/interleave'), falling back to the folder name.
     If two runs share a graph type (e.g. different scanners), add the path to tell them apart."""
+    if path.parent.name in GRAPH_FOLDERS and sum(p.parent.name == path.parent.name for p in all_paths) == 1:
+        return path.parent.name.replace("_", "/")
     g = run["graph"]
     if g and g != "local" and "/" not in g:      # only the coarse mode was found
         g = None
@@ -97,18 +115,60 @@ def run_label(path: Path, all_paths: list[Path]) -> str:
     return f"{'/'.join(path.parent.parts[-2:])}/{path.stem.replace('_logs', '')}"
  
  
+DEFAULT_DIR = "outputs/GLM_2/SmallPETScanner_mrd2"
+ 
+TIMESTAMP_RE = re.compile(r"(\d{8}_\d{4,6})_logs\.log$")
+ 
+ 
+def log_time(path: Path):
+    """Sort key: the YYYYMMDD_HHMM timestamp in the file name (file modification time as a fallback)."""
+    m = TIMESTAMP_RE.search(path.name)
+    return (m.group(1) if m else "", path.stat().st_mtime)
+ 
+ 
+def newest_log(folder: Path) -> Path | None:
+    """Most recent *_logs.log in folder. If that run crashed before finishing an epoch,
+    fall back to the next most recent one (and say so)."""
+    logs = sorted(folder.glob("*_logs.log"), key=log_time, reverse=True)
+    for i, log in enumerate(logs):
+        if EPOCH_RE.search(log.read_text()):
+            if i > 0:
+                print(f"{folder.name}: newest log {logs[0].name} has no epochs yet, using {log.name}")
+            return log
+    return None
+ 
+ 
 def collect_logs(inputs: list[str]) -> list[Path]:
+    """Files are used as given. A folder is treated as the scanner folder
+    (e.g. outputs/GLM_2/SmallPETScanner_mrd2): from each graph-type subfolder
+    that exists, the most recent log is used; missing graph types are skipped."""
     paths = []
     for item in inputs:
         p = Path(item)
-        if p.is_dir():
-            paths.extend(sorted(p.rglob("*_logs.log")))
-        elif p.is_file():
+        if p.is_file():
             paths.append(p)
+        elif p.is_dir():
+            found = False
+            for folder in GRAPH_FOLDERS:
+                sub = p / folder
+                if not sub.is_dir():
+                    continue
+                log = newest_log(sub)
+                if log is None:
+                    print(f"{folder}: no usable log, skipped")
+                    continue
+                paths.append(log)
+                found = True
+            if not found:                       # a single run folder was given
+                log = newest_log(p)
+                if log:
+                    paths.append(log)
         else:
             raise SystemExit(f"Not found: {item}")
     if not paths:
         raise SystemExit("No log files found.")
+    for log in paths:
+        print(f"Using {log}")
     return paths
  
  
@@ -167,16 +227,16 @@ def plot_single(run, label, log_y, skip):
  
  
 def assign_styles(labels):
-    """Colour per graph type (fixed by GRAPH_ORDER), plus line style / marker as backup."""
+    """Colour group per family (local / plane / axial), shade within the group per variant,
+    plus line style (variant) and marker (family) so lines stay distinguishable without colour."""
     if len(labels) > len(COLORS):
         raise SystemExit(f"At most {len(COLORS)} runs per figure - split them into several calls.")
-    known = {g: COLORS[i] for i, g in enumerate(GRAPH_ORDER)}
-    spare = [c for c in COLORS if c not in [known.get(l) for l in labels]]
+    spare = [c for c in COLORS if c not in GRAPH_COLORS.values()]
     styles = {}
     for label in labels:
         key = label.replace("_", "/")
         family, _, variant = key.partition("/")
-        color = known.get(key) or spare.pop(0)
+        color = GRAPH_COLORS.get(key) or spare.pop(0)
         styles[label] = dict(color=color,
                              ls=LINESTYLES.get(variant, "-"),
                              marker=MARKERS.get(family, "o"))
@@ -216,7 +276,7 @@ def plot_multi(runs, labels, log_y, skip, smooth_n):
     handles, leg_labels = axes[2].get_legend_handles_labels()
     fig.legend(handles, leg_labels, title="Graph", loc="center left",
                bbox_to_anchor=(1.0, 0.5), frameon=False)
-    fig.suptitle("Graph comparison", x=0.01, ha="left", fontsize=13, fontweight="bold")
+    fig.suptitle("Graph comparison, loss over training on sino denoising, GLM, Small PET, MRD=2", x=0.01, ha="left", fontsize=13, fontweight="bold")
     return fig
  
  
@@ -234,7 +294,8 @@ def print_summary(runs, labels):
  
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("logs", nargs="+", help="log file(s) or folder(s) containing *_logs.log")
+    parser.add_argument("logs", nargs="*", default=[DEFAULT_DIR],
+                        help=f"scanner folder(s) or log file(s) (default: {DEFAULT_DIR})")
     parser.add_argument("--out", type=str, default=None, help="output image path")
     parser.add_argument("--linear", action="store_true", help="linear y-axis instead of log")
     parser.add_argument("--skip", type=int, default=0, help="drop the first N epochs")
@@ -266,7 +327,9 @@ def main():
         out = Path(args.out) if args.out else paths[0].with_name(paths[0].stem.replace("_logs", "") + "_losses.png")
     else:
         fig = plot_multi(runs, labels, log_y, args.skip, args.smooth)
-        out = Path(args.out) if args.out else Path("loss_comparison.png")
+        # save into the scanner folder when one folder was given, else the current folder
+        base = Path(args.logs[0]) if len(args.logs) == 1 and Path(args.logs[0]).is_dir() else Path(".")
+        out = Path(args.out) if args.out else base / "loss_comparison.png"
  
     fig.tight_layout()
     fig.savefig(out, dpi=200, bbox_inches="tight")

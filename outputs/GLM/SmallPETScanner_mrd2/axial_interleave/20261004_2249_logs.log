@@ -68,3 +68,25 @@
 2026-10-05 08:08:02 | DEBUG | 29/100 - vram | VRAM: 0.00 GB
 2026-10-05 08:24:33 | INFO | Epoch 28, Loss: 2.582896, Validation Loss: 2.150305
 2026-10-05 08:24:34 | DEBUG | 30/100 - vram | VRAM: 0.00 GB
+2026-10-05 08:41:34 | INFO | Epoch 29, Loss: 2.357389, Validation Loss: 2.164433
+2026-10-05 08:41:34 | DEBUG | 31/100 - vram | VRAM: 0.00 GB
+2026-10-05 08:59:04 | INFO | Epoch 30, Loss: 2.610141, Validation Loss: 2.200208
+2026-10-05 08:59:04 | INFO | Shepp-Logan Loss: 0.443393
+2026-10-05 08:59:05 | DEBUG | 32/100 - vram | VRAM: 0.00 GB
+2026-10-05 09:16:19 | INFO | Epoch 31, Loss: 2.322419, Validation Loss: 2.137154
+2026-10-05 09:16:19 | DEBUG | 33/100 - vram | VRAM: 0.00 GB
+2026-10-05 09:36:56 | INFO | Epoch 32, Loss: 2.278057, Validation Loss: 3.049114
+2026-10-05 09:36:56 | DEBUG | 34/100 - vram | VRAM: 0.00 GB
+2026-10-05 10:08:05 | INFO | Epoch 33, Loss: 2.824390, Validation Loss: 2.624496
+2026-10-05 10:08:05 | DEBUG | 35/100 - vram | VRAM: 0.00 GB
+2026-10-05 10:24:42 | INFO | Epoch 34, Loss: 2.770702, Validation Loss: 2.453735
+2026-10-05 10:24:42 | DEBUG | 36/100 - vram | VRAM: 0.00 GB
+2026-10-05 10:41:21 | INFO | Epoch 35, Loss: 2.455053, Validation Loss: 2.804754
+2026-10-05 10:41:21 | INFO | Shepp-Logan Loss: 0.574189
+2026-10-05 10:41:22 | DEBUG | 37/100 - vram | VRAM: 0.00 GB
+2026-10-05 10:57:54 | INFO | Epoch 36, Loss: 2.599778, Validation Loss: 2.641374
+2026-10-05 10:57:54 | DEBUG | 38/100 - vram | VRAM: 0.00 GB
+2026-10-05 11:15:08 | INFO | Epoch 37, Loss: 2.333698, Validation Loss: 2.120351
+2026-10-05 11:15:08 | DEBUG | 39/100 - vram | VRAM: 0.00 GB
+2026-10-05 11:32:38 | INFO | Epoch 38, Loss: 2.359211, Validation Loss: 2.129999
+2026-10-05 11:32:38 | DEBUG | 40/100 - vram | VRAM: 0.00 GB

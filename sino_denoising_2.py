@@ -14,19 +14,20 @@ sys.path.append(os.getcwd())
  
 import matplotlib.pyplot as plt
 from utils.scanners import MiniPETScanner, SmallPETScanner
-from utils.sino_graph import build_graph, check_wrap, MODES, AXIAL
+from utils.sino_graph_2 import build_graph, check_wrap, build_hierarchy, MODES, AXIAL
 from utils.training_utils import EarlyStopper, init_logger, get_shepp_logan_sino, get_vram
-from models.glm2 import GLMNetwork
+from models.glm import GLMNetwork
+from models.gunet import GUNet
 from torch.utils.data import DataLoader
 from torch.nn.utils import clip_grad_norm_
  
  
 @torch.no_grad()  # FIX: evaluation must not build an autograd graph
-def denoise_single(model, sino, graph_kwargs):
+def denoise_single(model, sino, hier):
     """Denoise one (R, V, P) sinogram -> (R, V, P)."""
     was_training = model.training
     model.eval()
-    out = model(sino[None, None], **graph_kwargs)[0, 0]   # FIX: (1, 1, R, V, P) in, [0, 0] out
+    out = model(sino[None, None], hier)[0, 0]   # FIX: (1, 1, R, V, P) in, [0, 0] out
     model.train(was_training)
     return out
  
@@ -91,7 +92,8 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
     scan = SmallPETScanner(data_device)
 
     tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    output_path = f"outputs/GLM_2/{tag}/" + (graph_mode if graph_mode == "local" else f"{graph_mode}_{axial}")
+    model_label = graph_mode if graph_mode == "local" else f"{graph_mode}_{axial}"
+    output_path = f"outputs/GUNet/{tag}/{model_label}"
 
     if not os.path.exists(output_path):
         os.makedirs(output_path)
@@ -99,17 +101,18 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
     file_name = init_logger(output_path)
     weights_path = f"{output_path}/{file_name}_weights.pt"
 
-    logger.info(f"Model - GLM 2 - Graph - {graph_mode} - Epochs - {str(num_epochs)} - Images - {str(N_IMGS)}")
+    logger.info(f"Model - GUNet - Graph - {model_label} - Epochs - {str(num_epochs)} - Images - {str(N_IMGS)}")
  
  
     # build graph
-    graph = build_graph(scan, graph_mode, axial)
-    logger.info(graph.summary())
+    # graph = build_graph(scan, graph_mode, axial)
+    hier = build_hierarchy(scan, levels=3, mode=graph_mode, axial=axial, pool_planes=True)
+    logger.info(hier.graphs[0].summary())
     logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
 
     # move the graph tensors (edge_index, edge_weight, edge_flip) to the GPU once
-    graph_kwargs = {k: (v.to(device) if torch.is_tensor(v) else v)
-                    for k, v in graph.as_kwargs().items()}
+    # graph_kwargs = {k: (v.to(device) if torch.is_tensor(v) else v)
+    #                 for k, v in graph.as_kwargs().items()}
  
     # build dataset
     synthetic_dataset = RandomEllipsoids(
@@ -123,9 +126,13 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
     )
     data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=False)
  
-    model = GLMNetwork(c_hidden=16,
-                       kernel_size=7,
-                       num_modules=3).to(device)
+    # model = GLMNetwork(c_hidden=16,
+    #                    kernel_size=7,
+    #                    num_modules=3).to(device)
+    model = GUNet(in_channels=1, 
+                  out_channels=1, 
+                  num_levels=3, 
+                  features_start=16)
  
     logger.info(
         f"Model number of parameters: {sum(p.numel() for p in model.parameters()):,}"
@@ -159,7 +166,7 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
     x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device)
  
     def eval_shepp_logan(epoch_number):
-        x_pred_sl = denoise_single(model, x_noisy_sl, graph_kwargs)
+        x_pred_sl = denoise_single(model, x_noisy_sl, hier)
         sl_loss = loss_fn(x_pred_sl, x_sl).item()
         logger.info(f"Shepp-Logan Loss: {sl_loss:.6f}")
 
@@ -183,7 +190,7 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
         model.eval()
         total = 0.0
         for sino_noisy, sino_clean, _ in val_loader:
-            pred = model(sino_noisy.to(device).float().unsqueeze(1), **graph_kwargs).squeeze(1)
+            pred = model(sino_noisy.to(device).float().unsqueeze(1), hier).squeeze(1)
             total += loss_fn(pred, sino_clean.to(device).float()).item()
         model.train()
         return total / len(val_loader)
@@ -208,7 +215,8 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
  
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
                 # Forward pass
-                x_pred = model(sino_noisy, **graph_kwargs)
+                # x_pred = model(sino_noisy, **graph_kwargs)
+                x_pred = model(sino_noisy, hier)
                 loss = loss_fn(x_pred.squeeze(1), sino_clean)
  
             # Backward pass
@@ -254,7 +262,7 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
 
  
 if __name__ == "__main__":
-    force_cpu = True
+    force_cpu = False
 
     try:
         # Check which device is available and set it accordingly

@@ -3,7 +3,7 @@ from typing import Type
 import torch
 import torch.nn as nn
  
-from models.glm2 import GLMModule
+from models.glm import GLMModule
  
  
 # --------------------------------------------------------------------------- #
@@ -78,7 +78,7 @@ class GUNet(nn.Module):
         self.modules_per_block = modules_per_block
         self.features_start = features_start
         self.kernel_size = kernel_size
-        self.final_activation = final_activation
+        self.final_activation = final_activation(inplace=True)
 
         # Encoder 
         self.encoders = nn.ModuleList()

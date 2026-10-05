@@ -85,7 +85,7 @@ class EarlyStopper:
                 return True  # Stop the training
         return False
     
-def get_shepp_logan_sino(scan: Scanner, device):
+def get_shepp_logan_sino(scan: Scanner, device, noise_level: float = 0.5, generator=None):
     # Create shepp-logan phantom
     # Create a 3D uniform space
     uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
@@ -128,7 +128,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
     # Clamp the sinogram to be non-negative
     x_noisy = torch.clamp_min(sino, 0)
     # Add Poisson noise, noise_level 0,.5
-    x_noisy = torch.poisson(x_noisy / 0.5) * 0.5
+    x_noisy = torch.poisson(x_noisy / noise_level, generator=generator) * noise_level
  
     # FIX: model weights are float32, the phantom is float64
     return sino.float().to(device), x_noisy.float().to(device), img_blur.float().to(device)
