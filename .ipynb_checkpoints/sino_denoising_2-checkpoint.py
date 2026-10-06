@@ -246,7 +246,7 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
 
  
 if __name__ == "__main__":
-    force_cpu = True
+    force_cpu = False
 
     try:
         # Check which device is available and set it accordingly
@@ -264,7 +264,7 @@ if __name__ == "__main__":
         device = torch.device("cpu")
         print(f"Error initializing device: {e}. Defaulting to CPU.")   
  
-    num_epochs = 100
+    num_epochs = 2
     n_imgs = 500
  
     parser = argparse.ArgumentParser()
