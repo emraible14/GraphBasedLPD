@@ -56,6 +56,9 @@ NUM_LPD_ITERATIONS: int = 3
 UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
+GUNET_CHECKPOINTING = True
+CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
+CHECKPOINT_PRIMAL = False    # turn on if the UNet3D primal is the one that doesn't fit
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
@@ -160,7 +163,7 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
         return nn.ModuleList([
             GraphDual(GLMNetwork(c_in=dual_in_channels(i), c_out=1, c_hidden=exp.glm_hidden,
                                  kernel_size=GLM_KERNEL, num_modules=GLM_MODULES,
-                                 linear_head=True, final_activation=None),   # signed updates
+                                 linear_head=True, final_activation=None),
                       graph=graph)
             for i in range(n_iter)
         ])
@@ -174,7 +177,7 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
             GraphDual(GUNet(in_channels=dual_in_channels(i), out_channels=1,
                             num_levels=GUNET_LEVELS, modules_per_block=GUNET_MODULES,
                             features_start=GUNET_FEATURES, kernel_size=GUNET_KERNEL,
-                            final_activation=None),                        # signed updates
+                            final_activation=None, checkpointing=GUNET_CHECKPOINTING),
                       hier=hier)
             for i in range(n_iter)
         ])
@@ -193,6 +196,8 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
         normalization_value=norm_value,
         primal_3d=(exp.primal == "UNet3D"),
         dual_3d=(exp.dual != "UNet2D"),          # graph duals and UNet3D take (B, C, R, V, P)
+        checkpoint_primal=CHECKPOINT_PRIMAL,
+        checkpoint_dual=CHECKPOINT_DUAL,
     ).to(device)
  
     n = lambda m: sum(p.numel() for p in m.parameters())
@@ -351,15 +356,19 @@ def smoke(exp: Experiment, scan, norm_value, device, data_device, args) -> bool:
     model = out = loss = None
     try:
         model = build_model(exp, scan, norm_value, device)
-        ds = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=2, seed=args.seed)
-        sino, _, img = next(iter(DataLoader(ds, batch_size=2)))
+        ds = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=args.smoke_batch, seed=args.seed)
+        sino, _, img = next(iter(DataLoader(ds, batch_size=args.smoke_batch)))
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats()
         t0 = time.time()
         out = model(sino.to(device).float().unsqueeze(1))
         loss = nn.functional.mse_loss(out, img.to(device).float())
         loss.backward()
+        peak = (f" | peak {torch.cuda.max_memory_allocated() / 1e9:.2f} GB"
+                if device.type == "cuda" else "")
         assert out.shape == img.shape, f"output {tuple(out.shape)} vs image {tuple(img.shape)}"
-        logger.info(f"SMOKE OK   {exp.name}: out {tuple(out.shape)}, loss {loss.item():.3e}, "
-                    f"{time.time() - t0:.1f}s fwd+bwd (batch 2) {get_vram()}")
+        logger.info(f"SMOKE OK   {exp.name}: loss {loss.item():.3e}, "
+                    f"{time.time() - t0:.1f}s fwd+bwd (batch {args.smoke_batch}){peak}")
         return True
     except Exception:
         logger.error(f"SMOKE FAIL {exp.name}:\n{traceback.format_exc()}")
@@ -382,6 +391,7 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--smoke", action="store_true", help="one batch forward/backward per experiment, then exit")
+    parser.add_argument("--smoke_batch", type=int, default=BATCH_SIZE)
     parser.add_argument("--force_cpu", action="store_true")
     args = parser.parse_args()
 

@@ -1,7 +1,9 @@
-import torch
 from einops.layers.torch import Rearrange
 from parallelproj import RegularPolygonPETProjector
+import torch
 from torch import nn
+from torch.utils.checkpoint import checkpoint
+
 from models.torch_projection_layer import TorchProjectionLayer
  
  
@@ -38,6 +40,8 @@ class LPD(nn.Module):
         normalization_value: float = 1.0,
         primal_3d: bool = False,
         dual_3d: bool = False,
+        checkpoint_dual: bool = False, 
+        checkpoint_primal: bool = False
     ):
         """Initialise the LPD algorithm.
 
@@ -68,6 +72,8 @@ class LPD(nn.Module):
         self.normalization_value = normalization_value
         self.primal_3d = primal_3d
         self.dual_3d = dual_3d
+        self.checkpoint_dual = checkpoint_dual
+        self.checkpoint_primal = checkpoint_primal
 
         # Define the projector layer
         self.proj_layer = TorchProjectionLayer.apply
@@ -82,15 +88,30 @@ class LPD(nn.Module):
         self._to2D_dual = Rearrange("b c h w s -> (b s) c h w")
         self._to3D_dual = Rearrange("(b s) c h w -> b c h w s", s=n_planes)
 
-    def _primal(self, i: int, x: torch.Tensor) -> torch.Tensor:
+    def _primal_apply(self, i: int, x: torch.Tensor) -> torch.Tensor:
         if self.primal_3d:
             return self.primal_layers[i](x)
         return self._to3D_primal(self.primal_layers[i](self._to2D_primal(x)))
- 
-    def _dual(self, i: int, x: torch.Tensor) -> torch.Tensor:
+
+    def _dual_apply(self, i: int, x: torch.Tensor) -> torch.Tensor:
         if self.dual_3d:
             return self.dual_layers[i](x)
         return self._to3D_dual(self.dual_layers[i](self._to2D_dual(x)))
+
+    def _use_ckpt(self, flag: bool) -> bool:
+        return flag and self.training and torch.is_grad_enabled()
+
+    def _primal(self, i: int, x: torch.Tensor) -> torch.Tensor:
+        """With checkpointing, only the input of each iteration's network is stored;
+        its activations are recomputed in backward (one network at a time)."""
+        if self._use_ckpt(self.checkpoint_primal):
+            return checkpoint(self._primal_apply, i, x, use_reentrant=False)
+        return self._primal_apply(i, x)
+
+    def _dual(self, i: int, x: torch.Tensor) -> torch.Tensor:
+        if self._use_ckpt(self.checkpoint_dual):
+            return checkpoint(self._dual_apply, i, x, use_reentrant=False)
+        return self._dual_apply(i, x)
  
     def _backproject(self, h: torch.Tensor) -> torch.Tensor:
         # A^*(h) / ||A||^2 

@@ -28,6 +28,12 @@ class GraphAggregate(MessagePassing):
     flip_shift comes with the graph (SinoGraph.flip_shift), not the model.
     cached=True stores the normalised graph after the first call -- only use
     it when the geometry is fixed for the whole run.
+
+    Wrap edges (edge_flip=True) must read a radially flipped and shifted copy of their
+    source. Instead of fixing that per edge in message() (several E-sized tensors per
+    layer), the K wrap sources are flipped once at node level, appended after the N
+    real nodes, and the wrap edges are redirected to these extra source rows
+    (PyG bipartite form). Only K extra rows of memory; message() becomes plain GCN.
     """
  
     def __init__(self, add_self_loops: bool = True, cached: bool = False):
@@ -35,7 +41,6 @@ class GraphAggregate(MessagePassing):
         self.add_self_loops = add_self_loops
         self.cached = cached
         self._cache = None
-        self._flip_shift = 0
  
     def _normalise(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
         dev = edge_index.device
@@ -53,46 +58,41 @@ class GraphAggregate(MessagePassing):
                                  add_self_loops=False, flow=self.flow, dtype=dtype)
         return edge_index, w, flip
  
+    def _prepare(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
+        """Normalise, then redirect the wrap edges to source rows N, N+1, ... N+K-1."""
+        edge_index, w, flip = self._normalise(edge_index, edge_weight, edge_flip, num_nodes, dtype)
+        if not bool(flip.any()):
+            return edge_index, w, None
+        k = flip.nonzero().squeeze(1)
+        src, dst = edge_index
+        wrap_src = src[k]                                    # original source node of each wrap edge
+        src = src.clone()
+        src[k] = num_nodes + torch.arange(k.numel(), device=src.device)
+        return torch.stack([src, dst]), w, wrap_src
+
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
-        self._flip_shift = int(flip_shift)
         if self.cached and self._cache is not None:
-            edge_index, w, flip = self._cache
+            edge_index, w, wrap_src = self._cache
         else:
-            edge_index, w, flip = self._normalise(edge_index, edge_weight, edge_flip,
-                                                  x.size(1), x.dtype)
+            edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
+                                                    x.size(1), x.dtype)
             if self.cached:
-                self._cache = (edge_index, w, flip)
-        return self.propagate(edge_index, x=x, edge_weight=w, edge_flip=flip)
- 
-    # def message(self, x_j, edge_weight, edge_flip):
-    #     # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
-    #     if bool(edge_flip.any()):
-    #         idx = edge_flip.nonzero().squeeze(1)
-    #         wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
-    #         x_j = x_j.index_copy(1, idx, wrapped)
-    #     return x_j * edge_weight.view(1, -1, 1, 1)
-    # def message(self, x_j, edge_weight, edge_flip):
-    #     # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
-    #     if bool(edge_flip.any()):
-    #         wrapped = _shift_bins(x_j.flip(-1), self._flip_shift)
-    #         x_j = torch.where(edge_flip.view(1, -1, 1, 1), wrapped, x_j)
-    #     return x_j * edge_weight.view(1, -1, 1, 1)
-    def message(self, x_j, edge_weight, edge_flip):
-        # x_j: (B, E, C, R). Wrap edges take the radially flipped and shifted profile.
-        if bool(edge_flip.any()):
-            idx = edge_flip.nonzero().squeeze(1)                       # (E_wrap,)
-            wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
-            # Gather map: wrap edge e reads from row E + k of [x_j | wrapped];
-            # every other edge reads its own row.
-            E = x_j.size(1)
-            src = torch.arange(E, device=x_j.device)
-            src[idx] = E + torch.arange(idx.numel(), device=x_j.device)
-            x_j = torch.cat([x_j, wrapped], dim=1).index_select(1, src)
+                self._cache = (edge_index, w, wrap_src)
+
+        if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
+            return self.propagate(edge_index, x=x, edge_weight=w)
+
+        x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
+        x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
+        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
+
+    def message(self, x_j, edge_weight):
         return x_j * edge_weight.view(1, -1, 1, 1)
- 
+
     def reset_cache(self):
         self._cache = None
- 
+
+
 class GLMModule(nn.Module):
     """One GLM module: f0 (Conv1d+ReLU) -> ⊕ (graph) -> f1 (residual Conv1d+ReLU)."""
  

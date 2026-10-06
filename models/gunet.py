@@ -2,6 +2,7 @@ from typing import Type
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
  
 from models.glm import GLMModule
  
@@ -50,7 +51,8 @@ class GUNet(nn.Module):
             modules_per_block: int = 2, 
             features_start: int = 16,
             kernel_size: int = 7,
-            final_activation: Type[nn.Module] = nn.ReLU
+            final_activation: Type[nn.Module] = nn.ReLU,
+            checkpointing: bool = False
     ) -> None:
         """Initialize the GUNet.
  
@@ -79,6 +81,7 @@ class GUNet(nn.Module):
         self.features_start = features_start
         self.kernel_size = kernel_size
         self.final_activation = final_activation() if final_activation is not None else None
+        self.checkpointing = checkpointing
 
         # Encoder 
         self.encoders = nn.ModuleList()
@@ -109,10 +112,14 @@ class GUNet(nn.Module):
         # Final layer
         self.final_conv = nn.Conv1d(features_start, out_channels, kernel_size=1)
  
-    @staticmethod
-    def _run_block(block, x, graph):
+    def _run_block(self, block, x, graph):
+        """Run GLM modules on one graph level. With checkpointing, each module's
+        intermediates are dropped after forward and recomputed in backward:
+        much less memory, about 30% more time, identical gradients."""
+        kw = graph.as_kwargs()
+        use_ckpt = self.checkpointing and self.training and torch.is_grad_enabled()
         for module in block:
-            x = module(x, **graph.as_kwargs())
+            x = checkpoint(module, x, use_reentrant=False, **kw) if use_ckpt else module(x, **kw)
         return x
     
     def _block(self, in_channels: int, out_channels: int) -> nn.ModuleList:
