@@ -1,11 +1,16 @@
+
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import odl
 import torch
 from einops import rearrange
 from torchvision.transforms import functional as F
-import sys
-import os
-import time
-import odl
- 
+from torchmetrics.functional.image import (peak_signal_noise_ratio,
+                                           structural_similarity_index_measure)
 from loguru import logger
  
 sys.path.append(os.getcwd())
@@ -85,7 +90,7 @@ class EarlyStopper:
                 return True  # Stop the training
         return False
     
-def get_shepp_logan_sino(scan: Scanner, device):
+def get_shepp_logan_sino(scan: Scanner, device, noise_level: float = 0.5, generator=None):
     # Create shepp-logan phantom
     # Create a 3D uniform space
     uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
@@ -96,7 +101,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
             scan.IMG_HEIGHT,
             scan.IMG_DEPTH * 2,
         ),  # double the depth to have enough space for the central slices
-        dtype="float64",
+        dtype="float32",
     )
  
     # Create a 3D Shepp-Logan phantom and convert it to a PyTorch tensor
@@ -108,7 +113,7 @@ def get_shepp_logan_sino(scan: Scanner, device):
     slice_start = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1
     slice_end = scan.IMG_DEPTH + scan.IMG_DEPTH // 2
     img: torch.Tensor = rearrange(
-        torch.tensor(sl_phantom, dtype=torch.float64).to(device).flip(1),
+        torch.tensor(sl_phantom, dtype=torch.float32).flip(1),
         "w h d -> h d w",
     )[:, slice_start:slice_end, :]
  
@@ -128,10 +133,10 @@ def get_shepp_logan_sino(scan: Scanner, device):
     # Clamp the sinogram to be non-negative
     x_noisy = torch.clamp_min(sino, 0)
     # Add Poisson noise, noise_level 0,.5
-    x_noisy = torch.poisson(x_noisy / 0.5) * 0.5
+    x_noisy = torch.poisson(x_noisy / noise_level, generator=generator) * noise_level
  
     # FIX: model weights are float32, the phantom is float64
-    return sino.float(), x_noisy.float(), img_blur.float()
+    return sino.float().to(device), x_noisy.float().to(device), img_blur.float().to(device)
 
 def get_vram() -> str:
     """Get the available VRAM.
@@ -139,9 +144,36 @@ def get_vram() -> str:
     Returns:
         str: The used VRAM / the total VRAM
     """
-    string = "| VRAM: N/A"
+    # string = "| VRAM: N/A"
+    # if torch.cuda.is_available():
+    #     free = torch.cuda.mem_get_info()[0] / 1024**3
+    #     total = torch.cuda.mem_get_info()[1] / 1024**3
+    #     string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
+
     if torch.cuda.is_available():
-        free = torch.cuda.mem_get_info()[0] / 1024**3
-        total = torch.cuda.mem_get_info()[1] / 1024**3
-        string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
-    return string
+        return f"| VRAM{torch.cuda.memory_allocated() / 1e9:.2f} GB"
+    if torch.backends.mps.is_available():
+        return f"| VRAM: {torch.mps.current_allocated_memory() / 1e9:.2f} GB"
+    return "| VRAM: N/A"
+
+def seed_everything(seed: int, device: torch.device):
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+    elif device.type == "mps":
+        torch.mps.manual_seed(seed)
+
+def central_slice_metrics(pred: torch.Tensor, target: torch.Tensor) -> tuple:
+    """PSNR / SSIM on the central axial slice. pred, target: (B, W, D, H), images in [0, 1]."""
+    d = pred.shape[2] // 2
+    p, t = pred[:, :, d, :].unsqueeze(1).float(), target[:, :, d, :].unsqueeze(1).float()
+    return (peak_signal_noise_ratio(p, t, data_range=1.0).item(),
+            structural_similarity_index_measure(p, t, data_range=1.0).item())
+ 
+ 
+def central_direct_plane(scan: Scanner) -> int:
+    ld = scan.lor_desc
+    direct = (torch.as_tensor(ld.start_plane_index) == torch.as_tensor(ld.end_plane_index)).nonzero().flatten()
+    return int(direct[len(direct) // 2])

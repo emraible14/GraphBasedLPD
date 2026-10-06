@@ -1,6 +1,15 @@
 import torch
 from parallelproj import RegularPolygonPETProjector
-from array_api_compat import device
+
+
+def _apply(projector: RegularPolygonPETProjector, x: torch.Tensor, adjoint: bool) -> torch.Tensor:
+    """Run the projector (or its adjoint) on one volume, handling devices parallelproj
+    does not support: MPS tensors are computed on the CPU and moved back."""
+    x = x.detach()
+    if x.device.type == "mps":
+        x = x.cpu()
+    return projector.adjoint(x) if adjoint else projector(x)
+
 
 class TorchProjectionLayer(torch.autograd.Function):
     """Custom PyTorch layer to use parallelproj projections with PyTorch's autograd engine."""
@@ -46,16 +55,13 @@ class TorchProjectionLayer(torch.autograd.Function):
         y = torch.zeros(
             (batch_size,) + (channels,) + output_shape,
             dtype=x.dtype,
-            device=device(x),
+            device=x.device,
         )
 
         # Apply the operator to each element of the input tensor
         for i in range(batch_size):
             for j in range(channels):
-                if use_adjoint:
-                    y[i, j, ...] = projector.adjoint(x[i, j, ...].detach())
-                else:
-                    y[i, j, ...] = projector(x[i, j, ...].detach())
+                y[i, j, ...] = _apply(projector, x[i, j, ...], use_adjoint).to(device=y.device, dtype=y.dtype)
 
         return y
 
@@ -89,15 +95,13 @@ class TorchProjectionLayer(torch.autograd.Function):
         x = torch.zeros(
             (batch_size,) + (channels,) + input_shape,
             dtype=grad_output.dtype,
-            device=device(grad_output),
+            device=grad_output.device,
         )
 
         # Apply the adjoint operator to each element of the gradient tensor
         for i in range(batch_size):
             for j in range(channels):
-                if use_adjoint:
-                    x[i, j, ...] = projector(grad_output[i, j, ...].detach())
-                else:
-                    x[i, j, ...] = projector.adjoint(grad_output[i, j, ...].detach())
+                x[i, j, ...] = _apply(projector, grad_output[i, j, ...], not use_adjoint).to(
+                    device=x.device, dtype=x.dtype)
 
         return x, None, None
