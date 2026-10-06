@@ -106,8 +106,8 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
  
     # build graph
     # graph = build_graph(scan, graph_mode, axial)
-    hier = build_hierarchy(scan, levels=3, mode=graph_mode, axial=axial, pool_planes=True)
-    logger.info(hier.graphs[0].summary())
+    hier = build_hierarchy(scan, levels=3, mode=graph_mode, axial=axial, pool_planes=True).to(device)
+    logger.info(hier.summary())
     logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
 
     # move the graph tensors (edge_index, edge_weight, edge_flip) to the GPU once
@@ -132,7 +132,7 @@ def train(device, num_epochs, n_imgs, graph_mode, axial: str = "shift", seed=0):
     model = GUNet(in_channels=1, 
                   out_channels=1, 
                   num_levels=3, 
-                  features_start=16)
+                  features_start=16).to(device)
  
     logger.info(
         f"Model number of parameters: {sum(p.numel() for p in model.parameters()):,}"

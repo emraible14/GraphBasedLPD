@@ -162,5 +162,7 @@ class RandomEllipsoids(Dataset):
             sino_noisy = torch.clamp_min(sino_blur, 0)
             # Add Poisson noise
             sino_noisy = torch.poisson(sino_noisy / noise_level, generator=self.torch_gen) * noise_level
+        else:
+            sino_noisy = sino_blur
 
         return (sino_noisy, sino_blur, image_blur)

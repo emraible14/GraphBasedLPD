@@ -1,11 +1,16 @@
+
+import os
+import random
+import sys
+import time
+
+import numpy as np
+import odl
 import torch
 from einops import rearrange
 from torchvision.transforms import functional as F
-import sys
-import os
-import time
-import odl
- 
+from torchmetrics.functional.image import (peak_signal_noise_ratio,
+                                           structural_similarity_index_measure)
 from loguru import logger
  
 sys.path.append(os.getcwd())
@@ -146,7 +151,29 @@ def get_vram() -> str:
     #     string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
 
     if torch.cuda.is_available():
-        return f"{torch.cuda.memory_allocated() / 1e9:.2f} GB"
+        return f"| VRAM{torch.cuda.memory_allocated() / 1e9:.2f} GB"
     if torch.backends.mps.is_available():
         return f"| VRAM: {torch.mps.current_allocated_memory() / 1e9:.2f} GB"
     return "| VRAM: N/A"
+
+def seed_everything(seed: int, device: torch.device):
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+    elif device.type == "mps":
+        torch.mps.manual_seed(seed)
+
+def central_slice_metrics(pred: torch.Tensor, target: torch.Tensor) -> tuple:
+    """PSNR / SSIM on the central axial slice. pred, target: (B, W, D, H), images in [0, 1]."""
+    d = pred.shape[2] // 2
+    p, t = pred[:, :, d, :].unsqueeze(1).float(), target[:, :, d, :].unsqueeze(1).float()
+    return (peak_signal_noise_ratio(p, t, data_range=1.0).item(),
+            structural_similarity_index_measure(p, t, data_range=1.0).item())
+ 
+ 
+def central_direct_plane(scan: Scanner) -> int:
+    ld = scan.lor_desc
+    direct = (torch.as_tensor(ld.start_plane_index) == torch.as_tensor(ld.end_plane_index)).nonzero().flatten()
+    return int(direct[len(direct) // 2])

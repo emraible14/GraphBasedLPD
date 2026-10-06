@@ -78,7 +78,7 @@ class GUNet(nn.Module):
         self.modules_per_block = modules_per_block
         self.features_start = features_start
         self.kernel_size = kernel_size
-        self.final_activation = final_activation(inplace=True)
+        self.final_activation = final_activation() if final_activation is not None else None
 
         # Encoder 
         self.encoders = nn.ModuleList()

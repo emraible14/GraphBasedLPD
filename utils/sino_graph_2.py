@@ -53,7 +53,7 @@ The radial axis is never pooled, so flip_shift is the same at every level.
 """
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace 
  
 import torch
  
@@ -90,6 +90,11 @@ class SinoGraph:
                 f"= {self.num_nodes} nodes, {self.edge_index.size(1)} edges "
                 f"({int(self.edge_flip.sum())} wrap, flip_shift={self.flip_shift}), "
                 f"in-degree {int(deg.min())}-{int(deg.max())}, weights {wr}")
+    
+    def to(self, device) -> "SinoGraph":
+        return replace(self, edge_index=self.edge_index.to(device),
+                       edge_weight=self.edge_weight.to(device),
+                       edge_flip=self.edge_flip.to(device))
  
  
 # --------------------------------------------------------------------------- #
@@ -239,6 +244,12 @@ class SinoHierarchy:
         for l, g in enumerate(self.graphs):
             lines.append(f"  L{l}: {g.summary()}")
         return "\n".join(lines)
+    
+    def to(self, device) -> "SinoHierarchy":
+        return SinoHierarchy([g.to(device) for g in self.graphs],
+                             [a.to(device) for a in self.assign],
+                             [c.to(device) for c in self.counts],
+                             self.pool_planes)
  
  
 def _pool_views(angles: torch.Tensor):

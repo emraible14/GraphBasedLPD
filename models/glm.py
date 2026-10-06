@@ -71,11 +71,23 @@ class GraphAggregate(MessagePassing):
     #         wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
     #         x_j = x_j.index_copy(1, idx, wrapped)
     #     return x_j * edge_weight.view(1, -1, 1, 1)
+    # def message(self, x_j, edge_weight, edge_flip):
+    #     # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
+    #     if bool(edge_flip.any()):
+    #         wrapped = _shift_bins(x_j.flip(-1), self._flip_shift)
+    #         x_j = torch.where(edge_flip.view(1, -1, 1, 1), wrapped, x_j)
+    #     return x_j * edge_weight.view(1, -1, 1, 1)
     def message(self, x_j, edge_weight, edge_flip):
-        # x_j: (B, E, C, R) -- source rows; reverse R on wrap edges (s -> -s)
+        # x_j: (B, E, C, R). Wrap edges take the radially flipped and shifted profile.
         if bool(edge_flip.any()):
-            wrapped = _shift_bins(x_j.flip(-1), self._flip_shift)
-            x_j = torch.where(edge_flip.view(1, -1, 1, 1), wrapped, x_j)
+            idx = edge_flip.nonzero().squeeze(1)                       # (E_wrap,)
+            wrapped = _shift_bins(x_j.index_select(1, idx).flip(-1), self._flip_shift)
+            # Gather map: wrap edge e reads from row E + k of [x_j | wrapped];
+            # every other edge reads its own row.
+            E = x_j.size(1)
+            src = torch.arange(E, device=x_j.device)
+            src[idx] = E + torch.arange(idx.numel(), device=x_j.device)
+            x_j = torch.cat([x_j, wrapped], dim=1).index_select(1, src)
         return x_j * edge_weight.view(1, -1, 1, 1)
  
     def reset_cache(self):
@@ -127,39 +139,41 @@ class GLMModule(nn.Module):
  
  
 class GLMNetwork(nn.Module):
+    """Stack of GLM modules on (B, C, R, V, P) sinograms.
+ 
+    linear_head=False (original): the last module maps to c_out and ends in ReLU,
+        so the output is non-negative (sinogram denoising).
+    linear_head=True: every module has c_hidden channels and a 1x1 Conv1d head maps
+        to c_out with no activation (unless final_activation is given). Use this
+        inside LPD, where the dual network outputs signed updates h <- h + net(.).
+    """
  
     def __init__(self, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
-                 edge_index=None, edge_weight=None, add_self_loops=True, cached=False):
+                 linear_head=False, final_activation=None, add_self_loops=True, cached=False):
         super().__init__()
- 
-        # optionally hold the graph internally so forward(x) needs only x.
-        # buffers are non-persistent: geometry isn't saved in the checkpoint.
-        self._has_graph = edge_index is not None
-        if self._has_graph:
-            self.register_buffer('_ei', edge_index, persistent=False)
-            self.register_buffer('_ew', edge_weight, persistent=False)
  
         modules = []
         for i in range(num_modules):
-            modules.append(GLMModule(c_in if i == 0 else c_hidden, 
-                                     c_out if i == num_modules - 1 else c_hidden, 
+            last = i == num_modules - 1
+            modules.append(GLMModule(c_in if i == 0 else c_hidden,
+                                     c_out if (last and not linear_head) else c_hidden,
                                      kernel_size,
                                      add_self_loops,
                                      cached))
- 
         self.glm_modules = nn.ModuleList(modules)
+        self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
+        self.final_activation = final_activation() if final_activation is not None else None
  
-    def forward(self, x, edge_index=None, edge_weight=None, edge_flip=None, flip_shift=0):
- 
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
         B, C, R, V, P = x.shape
         x = x.permute(0, 3, 4, 1, 2).reshape(B, V * P, C, R)
  
-        # resolve graph: explicit args win, else fall back to stored buffers
-        if edge_index is None and self._has_graph:
-            edge_index = self._ei
-            edge_weight = self._ew
- 
         for module in self.glm_modules:
             x = module(x, edge_index, edge_weight, edge_flip, flip_shift)
+ 
+        if self.head is not None:
+            x = self.head(x.reshape(B * V * P, -1, R)).reshape(B, V * P, -1, R)
+        if self.final_activation is not None:
+            x = self.final_activation(x)
  
         return x.reshape(B, V, P, -1, R).permute(0, 3, 4, 1, 2)
