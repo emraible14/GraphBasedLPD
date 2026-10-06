@@ -136,3 +136,10 @@
 2026-10-05 05:32:42 | DEBUG | 60/100 - vram | VRAM: N/A
 2026-10-05 06:05:58 | INFO | Epoch 59, Loss: 1.015623, Validation Loss: 0.958719
 2026-10-05 06:05:58 | DEBUG | 61/100 - vram | VRAM: N/A
+2026-10-05 06:39:22 | INFO | Epoch 60, Loss: 0.906520, Validation Loss: 0.847647
+2026-10-05 06:39:23 | INFO | Shepp-Logan Loss: 0.226642
+2026-10-05 06:39:24 | DEBUG | 62/100 - vram | VRAM: N/A
+2026-10-05 07:12:35 | INFO | Epoch 61, Loss: 0.946064, Validation Loss: 0.964526
+2026-10-05 07:12:35 | DEBUG | 63/100 - vram | VRAM: N/A
+2026-10-05 07:45:47 | INFO | Epoch 62, Loss: 1.010382, Validation Loss: 0.748385
+2026-10-05 07:45:47 | DEBUG | 64/100 - vram | VRAM: N/A
