@@ -1,333 +1,213 @@
-from torch_geometric.nn import GCNConv, SAGEConv
 import torch.nn as nn
 import torch
+import torch.nn.functional as F
+from torch_geometric.nn import MessagePassing
 from torch_geometric.nn.conv.gcn_conv import gcn_norm
-from torch_geometric.utils import add_self_loops as add_self_loops_fn, degree
+ 
+def _shift_bins(x: torch.Tensor, k: int) -> torch.Tensor:
+    """out[..., r] = x[..., r + k] along the last (radial) axis, zero-filled at the edge."""
+    if k > 0:
+        return F.pad(x[..., k:], (0, k))
+    if k < 0:
+        return F.pad(x[..., :k], (-k, 0))
+    return x
+ 
+ 
+# --------------------------------------------------------------------------- #
+# Message passing (the ⊕ in eq. 18) -- PyG MessagePassing + gcn_norm
+# --------------------------------------------------------------------------- #
+class GraphAggregate(MessagePassing):
+    """Parameter-free GCN propagation, D^-1/2 (A + I) D^-1/2 (eq. 14),
+    over the node axis of x (B, N, C, R).
+ 
+    No weight matrix Theta: channel mixing lives in f0/f1.
+    Self-loops are appended here (not inside gcn_norm) so edge_flip stays
+    aligned with the edge list.
+    On wrap edges (edge_flip=True) the source row is mirrored along R and then
+    shifted by flip_shift bins, because s = 0 need not sit at the array centre.
+    flip_shift comes with the graph (SinoGraph.flip_shift), not the model.
+    cached=True stores the normalised graph after the first call -- only use
+    it when the geometry is fixed for the whole run.
 
-# ---------------------------------------------------------------------------
-# Baseline module (original "flatten" variant) -- kept unchanged for A/B.
-# The detector dimension R is flattened into the GNN feature vector, so the
-# graph conv learns a dense (c_out*R) x (c_out*R) transform that mixes every
-# detector pixel with every other.
-# ---------------------------------------------------------------------------
+    Wrap edges (edge_flip=True) must read a radially flipped and shifted copy of their
+    source. Instead of fixing that per edge in message() (several E-sized tensors per
+    layer), the K wrap sources are flipped once at node level, appended after the N
+    real nodes, and the wrap edges are redirected to these extra source rows
+    (PyG bipartite form). Only K extra rows of memory; message() becomes plain GCN.
+    """
+ 
+    def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
+        super().__init__(aggr="add", node_dim=1)
+        self.add_self_loops = add_self_loops
+        self.cached = cached
+        self._cache = None
+        self.use_sparse = use_sparse
+ 
+    def _normalise(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
+        dev = edge_index.device
+        E = edge_index.size(1)
+        w = (torch.ones(E, device=dev, dtype=dtype) if edge_weight is None
+             else edge_weight.to(device=dev, dtype=dtype))
+        flip = (torch.zeros(E, dtype=torch.bool, device=dev) if edge_flip is None
+                else edge_flip.to(dev))
+        if self.add_self_loops:
+            loop = torch.arange(num_nodes, device=dev)
+            edge_index = torch.cat([edge_index, torch.stack([loop, loop])], dim=1)
+            w = torch.cat([w, torch.ones(num_nodes, device=dev, dtype=dtype)])
+            flip = torch.cat([flip, torch.zeros(num_nodes, dtype=torch.bool, device=dev)])
+        edge_index, w = gcn_norm(edge_index, w, num_nodes=num_nodes,
+                                 add_self_loops=False, flow=self.flow, dtype=dtype)
+        return edge_index, w, flip
+ 
+    def _prepare(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
+        """Normalise, then redirect the wrap edges to source rows N, N+1, ... N+K-1."""
+        edge_index, w, flip = self._normalise(edge_index, edge_weight, edge_flip, num_nodes, dtype)
+        if not bool(flip.any()):
+            return edge_index, w, None
+        k = flip.nonzero().squeeze(1)
+        src, dst = edge_index
+        wrap_src = src[k]                                    # original source node of each wrap edge
+        src = src.clone()
+        src[k] = num_nodes + torch.arange(k.numel(), device=src.device)
+        return torch.stack([src, dst]), w, wrap_src
+
+    # def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+    #     if self.cached and self._cache is not None:
+    #         edge_index, w, wrap_src = self._cache
+    #     else:
+    #         edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
+    #                                                 x.size(1), x.dtype)
+    #         if self.cached:
+    #             self._cache = (edge_index, w, wrap_src)
+
+    #     if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
+    #         return self.propagate(edge_index, x=x, edge_weight=w)
+
+    #     x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
+    #     x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
+    #     return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+        if self.cached and self._cache is not None:
+            edge_index, w, wrap_src = self._cache
+        else:
+            edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
+                                                    x.size(1), x.dtype)
+            if self.cached:
+                self._cache = (edge_index, w, wrap_src)
+
+        x_src = x
+        if wrap_src is not None:
+            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))
+            x_src = torch.cat([x, x_wrap], dim=1)                          # (B, N+K, C, R)
+
+        if self.use_sparse and x.device.type != "mps":
+            return self._spmm(x_src, edge_index, w, x.size(1))
+        if wrap_src is None:
+            return self.propagate(edge_index, x=x, edge_weight=w)
+        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)
+
+    @staticmethod
+    def _spmm(x_src, edge_index, w, num_out):
+        """out[:, i] = sum_j A[i, j] x_src[:, j] as one sparse matmul, A = normalised
+        adjacency (num_out x N+K). Never materialises per-edge tensors, and its backward
+        (A^T @ grad) needs only A."""
+        B, M, C, R = x_src.shape
+        dt = torch.float32 if x_src.dtype in (torch.float16, torch.bfloat16) else x_src.dtype
+        src, dst = edge_index                                  # flow source_to_target
+        A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), check_invariants=False).coalesce()
+        dense = x_src.transpose(0, 1).reshape(M, B * C * R).to(dt)
+        with torch.autocast(device_type=x_src.device.type, enabled=False):
+            out = torch.sparse.mm(A, dense)                     # (num_out, B*C*R)
+        return out.to(x_src.dtype).reshape(num_out, B, C, R).transpose(0, 1)
+    
+    def message(self, x_j, edge_weight):
+        return x_j * edge_weight.view(1, -1, 1, 1)
+
+    def reset_cache(self):
+        self._cache = None
+
+
 class GLMModule(nn.Module):
-    def __init__(self, c_in, c_out, R, kernel_size, pool, k=4, include_global=False, model_type='gcn'):
+    """One GLM module: f0 (Conv1d+ReLU) -> ⊕ (graph) -> f1 (residual Conv1d+ReLU)."""
+ 
+    def __init__(self, c_in, c_out, kernel_size, add_self_loops=True, cached=False):
         super().__init__()
-
-        self.c_out = c_out
-        self.R = R
-        self.k = k
-
+ 
+ 
         self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
         self.relu0 = nn.ReLU()
         
-        self.include_global = include_global
-        self.alpha_local = nn.Parameter(torch.tensor(0.1))
-        if include_global:
-            self.alpha_global = nn.Parameter(torch.tensor(0.1))
-
-        self.pool = pool
-        if self.pool:
-            self.proj = nn.Linear(R, k)
-            G_in = c_out * k
-            G_out = c_out
-        else:
-            G_in = c_out * R
-            G_out = c_out * R
-
-        self.model_type = model_type
-        if self.model_type == 'gcn':
-            self.G_local = GCNConv(G_in, G_out, add_self_loops=True, normalize=True)
-            if self.include_global:
-                self.G_global = GCNConv(G_in, G_out, add_self_loops=False)
-        elif self.model_type == 'sage':
-            self.G_local = SAGEConv(G_in, G_out, aggr='mean')
-            if self.include_global:
-                self.G_global = SAGEConv(G_in, G_out, aggr='mean')
-
+        self.agg = GraphAggregate(add_self_loops, cached)
+ 
         self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
         self.relu1 = nn.ReLU()
-
-    def forward(self, x, local_edge_index, global_edge_index, local_edge_weight=None, global_edge_weight=None):
+ 
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
         '''
             Args:
-                x: torch.Tensor, VRP
-                    Sinogram data with shape [N (source positions, V*P), c_in (channels), R (detector pixels)]
+                x: torch.Tensor
+                    Sinogram data with shape [B (batchs), N (source positions, V*P), C (channels), R (detector pixels)]
                 edge_index: torch.Tensor
                     Graph connectivity (adjacency) representing the scanner geometry
                 edge_weight: torch.Tensor
+                edge_flip: torch.Tensor (E,) bool
+                    True on wrap edges (last view -> first view of the ring-swapped plane)
+                flip_shift: int
+                    radial shift applied after the flip on wrap edges
         '''
+ 
+        B, N, C, R = x.shape
+ 
         # Plain 1D convolutional layer in detector's dimension
-        x_filtered = self.f0(x)
-        x_filtered = self.relu0(x_filtered)
+        x_filtered = self.f0(x.reshape(B * N, C, R))
+        x_filtered = self.relu0(x_filtered).reshape(B, N, -1, R)
         
-        N, c_out, R = x_filtered.shape
-
-        # flatten for GNN
-        if self.pool:
-            # pool features
-            x_pool = self.proj(x_filtered)   # (N, C, k)
-            x_flat = x_pool.reshape(N, c_out * self.k)   # (N, C_out * k)
-        else:
-            # flatten
-            x_flat = x_filtered.reshape(N, -1)   # (N, C*R)
-
-        # Apply GNN to aggregate from neighboring source positions
-        if self.model_type == 'gcn':
-            x_agg = self.alpha_local * self.G_local(x_flat, local_edge_index, local_edge_weight)
-            if self.include_global:
-                x_agg = x_agg + self.alpha_global * self.G_global(x_flat, global_edge_index, global_edge_weight)
-        elif self.model_type == 'sage':
-            x_agg = self.alpha_local * self.G_local(x_flat, local_edge_index)
-            if self.include_global:
-                x_agg = x_agg + self.alpha_global * self.G_global(x_flat, global_edge_index)
-
-        # expand back out
-        if self.pool:
-            x_agg = x_agg.unsqueeze(-1)           # (N, C, 1)
-            x_agg = x_agg.expand(-1, -1, R)      # (N, C, R)
-        else:
-            x_agg = x_agg.reshape(N, c_out, R)
-
-        x_agg = x_filtered + x_agg
-
+        # Message passing step, aggregate from neighbors
+        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift).reshape(B * N, -1, R)
+ 
         # Residual 1D convolutational layer in detector's dimension
         x_refined = self.f1(x_agg)
-        x_out = self.relu1(x_refined + x_agg)
-
+        x_out = self.relu1(x_refined + x_agg).reshape(B, N, -1, R)
+ 
         return x_out
-
-
-# ---------------------------------------------------------------------------
-# Per-pixel graph aggregation.
-# Treats the detector dimension R as a batch axis: message passing aggregates
-# over graph neighbours (the N / source-position axis) INDEPENDENTLY for every
-# detector pixel. Channels may be mixed by a shared 1x1 transform (same weights
-# for every detector pixel), but detector pixels are never mixed together.
-# This matches the paper's decorrelation of "filter along detector (CNN)" vs
-# "aggregate across views (graph)" and avoids the (c_out*R)^2 parameter blow-up.
-# ---------------------------------------------------------------------------
-class PerPixelGraphConv(nn.Module):
-    """
-    Args:
-        channels: number of feature channels C (graph operates on (N, C, R)).
-        normalization: 'sym'  -> symmetric GCN norm  D^-1/2 (A+I) D^-1/2  (gcn)
-                       'mean' -> mean over neighbours                     (sage)
-        add_self_loops: whether to include the node's own feature.
-        channel_mix: if True, apply a shared 1x1 conv (C->C) before aggregation
-                     (mixes channels only, never detector pixels). If False, the
-                     graph step is a pure parameter-free neighbourhood average,
-                     closest to eq. (18)'s aggregation.
-    """
-
-    def __init__(self, channels, normalization='sym', add_self_loops=True, channel_mix=True):
-        super().__init__()
-        self.normalization = normalization
-        self.add_self_loops = add_self_loops
-        self.lin = nn.Conv1d(channels, channels, kernel_size=1) if channel_mix else None
-
-    def forward(self, x, edge_index, edge_weight=None):
-        # x: (N, C, R)  -- N here is the (possibly batched) number of nodes
-        N = x.size(0)
-
-        if self.lin is not None:
-            x = self.lin(x)  # mix channels only, shared across all detector pixels
-
-        if self.normalization == 'sym':
-            edge_index, norm = gcn_norm(
-                edge_index, edge_weight, num_nodes=N,
-                add_self_loops=self.add_self_loops, dtype=x.dtype,
-            )
-        else:  # 'mean'
-            if self.add_self_loops:
-                edge_index, edge_weight = add_self_loops_fn(
-                    edge_index, edge_weight, fill_value=1.0, num_nodes=N
-                )
-            row, _ = edge_index
-            deg = degree(row, num_nodes=N, dtype=x.dtype).clamp(min=1.0)
-            norm = (1.0 / deg)[row]
-            if edge_weight is not None:
-                norm = norm * edge_weight
-
-        row, col = edge_index
-
-        norm = norm.to(x.dtype)
-        # gather source-node features, scale by normalization, scatter-add to targets
-        msg = x[col] * norm.view(-1, 1, 1)   # (E, C, R)
-        out = x.new_zeros(x.shape)
-        out.index_add_(0, row, msg)
-        return out
-
-
-class GLMModulePerPixel(nn.Module):
-    """
-    Per-pixel variant of GLMModule. Same constructor / forward signature so it
-    can be A/B tested by swapping the class.
-
-    Note: `pool` and `k` are accepted for interface compatibility but ignored,
-    since pooling collapses the detector dimension this variant preserves.
-    """
-
-    def __init__(self, c_in, c_out, R, kernel_size, pool, k=4, include_global=False, model_type='gcn'):
-        super().__init__()
-
-        self.c_out = c_out
-        self.R = R
-        self.include_global = include_global
-        self.model_type = model_type
-
-        self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
-        self.relu0 = nn.ReLU()
-
-        self.alpha_local = nn.Parameter(torch.tensor(0.1))
-        if include_global:
-            self.alpha_global = nn.Parameter(torch.tensor(0.1))
-
-        norm = 'sym' if model_type == 'gcn' else 'mean'
-        self.G_local = PerPixelGraphConv(
-            c_out, normalization=norm, add_self_loops=True, channel_mix=True
-        )
-        if include_global:
-            self.G_global = PerPixelGraphConv(
-                c_out, normalization=norm, add_self_loops=False, channel_mix=True
-            )
-
-        self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
-        self.relu1 = nn.ReLU()
-
-    def forward(self, x, local_edge_index, global_edge_index, local_edge_weight=None, global_edge_weight=None):
-        # x: (N, c_in, R)
-        x_filtered = self.relu0(self.f0(x))   # (N, c_out, R)
-
-        x_agg = self.alpha_local * self.G_local(x_filtered, local_edge_index, local_edge_weight)
-        if self.include_global:
-            x_agg = x_agg + self.alpha_global * self.G_global(
-                x_filtered, global_edge_index, global_edge_weight
-            )
-
-        x_agg = x_filtered + x_agg              # residual around the graph step
-
-        x_refined = self.f1(x_agg)
-        x_out = self.relu1(x_refined + x_agg)   # residual around f1
-        return x_out
-
-
-def batch_graph(edge_index, edge_weight, num_nodes_per_graph, batch_size):
-    """
-    Replicate a single-sample graph into a disjoint union of `batch_size` copies.
-
-    Each copy b is shifted by b * num_nodes_per_graph so the sub-graphs stay
-    disconnected (block-diagonal adjacency). Works for both the flatten variant
-    (PyG GCNConv) and the per-pixel variant (index_add), since both are plain
-    message passing over whatever node set they are given.
-    """
-    if edge_index.numel() == 0 or batch_size == 1:
-        return edge_index, edge_weight
-
-    E = edge_index.size(1)
-    device = edge_index.device
-    offset = (torch.arange(batch_size, device=device) * num_nodes_per_graph)
-    offset = offset.repeat_interleave(E)                  # (B*E,)
-    bidx = edge_index.repeat(1, batch_size) + offset      # (2, B*E)
-    bw = None if edge_weight is None else edge_weight.repeat(batch_size)
-    return bidx, bw
-
-
+ 
+ 
 class GLMNetwork(nn.Module):
+    """Stack of GLM modules on (B, C, R, V, P) sinograms.
+ 
+    linear_head=False (original): the last module maps to c_out and ends in ReLU,
+        so the output is non-negative (sinogram denoising).
+    linear_head=True: every module has c_hidden channels and a 1x1 Conv1d head maps
+        to c_out with no activation (unless final_activation is given). Use this
+        inside LPD, where the dual network outputs signed updates h <- h + net(.).
     """
-    Stacked GLM Network.
-
-    variant:
-        'flatten'  -> original GLMModule (detector dim flattened into GNN features)
-        'perpixel' -> GLMModulePerPixel (detector dim kept as a batch axis)
-
-    forward() accepts either shape:
-        (R, V, P)        -> single sinogram                 (legacy / eval path)
-        (B, R, V, P)     -> batched sinograms from the loader
-
-    Batching uses a disjoint-union graph: B copies of the scanner graph stacked
-    with node offsets b*N, so the message passing never crosses samples. Pass the
-    single-sample edge tensors from GraphBuilder; the network tiles them for the
-    actual batch size, so a smaller final batch is handled automatically.
-    """
-
-    def __init__(self, R, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
-                 pool=False, k=4, include_global=False, model_type='gcn', variant='perpixel',
-                 local_edge_index=None, local_edge_weight=None,
-                 global_edge_index=None, global_edge_weight=None):
+ 
+    def __init__(self, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
+                 linear_head=False, final_activation=None, add_self_loops=True, cached=False):
         super().__init__()
-
-        self.c_out = c_out
-        self.include_global = include_global
-
-        # optionally hold the graph internally so forward(x) needs only x.
-        # buffers are non-persistent: geometry isn't saved in the checkpoint.
-        self._has_graph = local_edge_index is not None
-        if self._has_graph:
-            self.register_buffer('_lei', local_edge_index, persistent=False)
-            self.register_buffer('_lew', local_edge_weight, persistent=False)
-            self.register_buffer('_gei', global_edge_index, persistent=False)
-            self.register_buffer('_gew', global_edge_weight, persistent=False)
-
-        if variant == 'flatten':
-            Module = GLMModule
-        elif variant == 'perpixel':
-            Module = GLMModulePerPixel
-        else:
-            raise ValueError(f"unknown variant '{variant}' (use 'flatten' or 'perpixel')")
-
+ 
         modules = []
         for i in range(num_modules):
-            cin = c_in if i == 0 else c_hidden
-            cout = c_out if i == num_modules - 1 else c_hidden
-            modules.append(Module(cin, cout, R, kernel_size, pool, k, include_global, model_type))
-
+            last = i == num_modules - 1
+            modules.append(GLMModule(c_in if i == 0 else c_hidden,
+                                     c_out if (last and not linear_head) else c_hidden,
+                                     kernel_size,
+                                     add_self_loops,
+                                     cached))
         self.glm_modules = nn.ModuleList(modules)
-
-    def forward(self, x, edge_index_local=None, edge_index_global=None, edge_weight_local=None, edge_weight_global=None):
-
-        # resolve graph: explicit args win, else fall back to stored buffers
-        if edge_index_local is None and self._has_graph:
-            edge_index_local = self._lei
-            edge_weight_local = self._lew
-            edge_index_global = self._gei
-            edge_weight_global = self._gew
-
-        ndim = x.dim()
-        if ndim == 5:                                   # (B, C, R, V, P)  -- LPD
-            B, C, R, V, P = x.shape
-            x = x.permute(0, 3, 4, 2, 1).reshape(B * V * P, R, C).permute(0, 2, 1)
-        elif ndim == 4:                                 # (B, R, V, P)
-            B, R, V, P = x.shape
-            x = x.permute(0, 2, 3, 1).reshape(B * V * P, R).unsqueeze(1)
-        elif ndim == 3:                                 # (R, V, P)
-            B = 1
-            R, V, P = x.shape
-            x = x.permute(1, 2, 0).reshape(V * P, R).unsqueeze(1)
-        else:
-            raise ValueError(
-                f"expected (R,V,P), (B,R,V,P) or (B,C,R,V,P), got {tuple(x.shape)}"
-            )
-
-        N = V * P
-        # build the disjoint-union graph once; all modules reuse it
-        el, ewl = batch_graph(edge_index_local, edge_weight_local, N, B)
-        if self.include_global and edge_index_global is not None and edge_index_global.numel() > 0:
-            eg, ewg = batch_graph(edge_index_global, edge_weight_global, N, B)
-        else:
-            eg, ewg = edge_index_global, edge_weight_global
-
+        self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
+        self.final_activation = final_activation() if final_activation is not None else None
+ 
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+        B, C, R, V, P = x.shape
+        x = x.permute(0, 3, 4, 1, 2).reshape(B, V * P, C, R)
+ 
         for module in self.glm_modules:
-            x = module(x, el, eg, ewl, ewg)
-
-        if ndim == 5:
-            x = x.reshape(B, V, P, self.c_out, R).permute(0, 3, 4, 1, 2)   # (B, c_out, R, V, P)
-        elif ndim == 4:
-            x = x.reshape(B, V, P, self.c_out, R).permute(0, 3, 4, 1, 2)   # (B, c_out, R, V, P)
-            if self.c_out == 1:
-                x = x.squeeze(1)                                           # (B, R, V, P)
-        else:
-            x = x.reshape(V, P, self.c_out, R).permute(2, 3, 0, 1)         # (c_out, R, V, P)
-            if self.c_out == 1:
-                x = x.squeeze(0)                                           # (R, V, P)
-        return x
+            x = module(x, edge_index, edge_weight, edge_flip, flip_shift)
+ 
+        if self.head is not None:
+            x = self.head(x.reshape(B * V * P, -1, R)).reshape(B, V * P, -1, R)
+        if self.final_activation is not None:
+            x = self.final_activation(x)
+ 
+        return x.reshape(B, V, P, -1, R).permute(0, 3, 4, 1, 2)

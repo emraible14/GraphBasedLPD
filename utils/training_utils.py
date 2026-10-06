@@ -90,7 +90,7 @@ class EarlyStopper:
                 return True  # Stop the training
         return False
     
-def get_shepp_logan_sino(scan: Scanner, device, noise_level: float = 0.5, generator=None):
+def get_shepp_logan_sino(scan: Scanner, device, data_device = None, noise_level: float = 0.5, generator = None):
     # Create shepp-logan phantom
     # Create a 3D uniform space
     uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
@@ -128,6 +128,7 @@ def get_shepp_logan_sino(scan: Scanner, device, noise_level: float = 0.5, genera
     )
  
     # Foward project the Shepp-Logan phantom to obtain the sinogram
+    img_blur = torch.as_tensor(img_blur, dtype=torch.float32, device=data_device)
     sino: torch.Tensor = scan.proj(img_blur)
  
     # Clamp the sinogram to be non-negative

@@ -36,11 +36,12 @@ class GraphAggregate(MessagePassing):
     (PyG bipartite form). Only K extra rows of memory; message() becomes plain GCN.
     """
  
-    def __init__(self, add_self_loops: bool = True, cached: bool = False):
+    def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
         super().__init__(aggr="add", node_dim=1)
         self.add_self_loops = add_self_loops
         self.cached = cached
         self._cache = None
+        self.use_sparse = use_sparse
  
     def _normalise(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
         dev = edge_index.device
@@ -70,6 +71,21 @@ class GraphAggregate(MessagePassing):
         src[k] = num_nodes + torch.arange(k.numel(), device=src.device)
         return torch.stack([src, dst]), w, wrap_src
 
+    # def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+    #     if self.cached and self._cache is not None:
+    #         edge_index, w, wrap_src = self._cache
+    #     else:
+    #         edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
+    #                                                 x.size(1), x.dtype)
+    #         if self.cached:
+    #             self._cache = (edge_index, w, wrap_src)
+
+    #     if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
+    #         return self.propagate(edge_index, x=x, edge_weight=w)
+
+    #     x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
+    #     x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
+    #     return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
         if self.cached and self._cache is not None:
             edge_index, w, wrap_src = self._cache
@@ -79,13 +95,31 @@ class GraphAggregate(MessagePassing):
             if self.cached:
                 self._cache = (edge_index, w, wrap_src)
 
-        if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
+        x_src = x
+        if wrap_src is not None:
+            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))
+            x_src = torch.cat([x, x_wrap], dim=1)                          # (B, N+K, C, R)
+
+        if self.use_sparse and x.device.type != "mps":
+            return self._spmm(x_src, edge_index, w, x.size(1))
+        if wrap_src is None:
             return self.propagate(edge_index, x=x, edge_weight=w)
+        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)
 
-        x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
-        x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
-        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
-
+    @staticmethod
+    def _spmm(x_src, edge_index, w, num_out):
+        """out[:, i] = sum_j A[i, j] x_src[:, j] as one sparse matmul, A = normalised
+        adjacency (num_out x N+K). Never materialises per-edge tensors, and its backward
+        (A^T @ grad) needs only A."""
+        B, M, C, R = x_src.shape
+        dt = torch.float32 if x_src.dtype in (torch.float16, torch.bfloat16) else x_src.dtype
+        src, dst = edge_index                                  # flow source_to_target
+        A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), check_invariants=False).coalesce()
+        dense = x_src.transpose(0, 1).reshape(M, B * C * R).to(dt)
+        with torch.autocast(device_type=x_src.device.type, enabled=False):
+            out = torch.sparse.mm(A, dense)                     # (num_out, B*C*R)
+        return out.to(x_src.dtype).reshape(num_out, B, C, R).transpose(0, 1)
+    
     def message(self, x_j, edge_weight):
         return x_j * edge_weight.view(1, -1, 1, 1)
 

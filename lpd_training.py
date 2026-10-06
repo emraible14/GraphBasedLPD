@@ -17,11 +17,14 @@ Usage
 import argparse
 import gc
 import os
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import pickle
 import random
 import sys
 import time
 import traceback
+import warnings
+warnings.filterwarnings("ignore", message="Sparse invariant checks")
 from dataclasses import dataclass
  
 import array_api_compat.torch as xp
@@ -58,7 +61,7 @@ GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
 GUNET_CHECKPOINTING = True
 CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
-CHECKPOINT_PRIMAL = False    # turn on if the UNet3D primal is the one that doesn't fit
+CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn't fit
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
@@ -67,9 +70,9 @@ MAX_GRAD_NORM: float = 5.0
 USE_EARLY_STOPPING: bool = True
 
 # Dataset parameters
-BATCH_SIZE: int = 6
-N_IMGS: int = 100 # 500
-N_IMGS_VAL: int = 10 # 100
+BATCH_SIZE: int = 4
+N_IMGS: int = 500
+N_IMGS_VAL: int = 100
 # Noise and blur parameters
 NOISE_INTERVAL: tuple = [0.1, 1.2]
 BLUR_KERNEL: int = 5
@@ -197,14 +200,14 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
         primal_3d=(exp.primal == "UNet3D"),
         dual_3d=(exp.dual != "UNet2D"),          # graph duals and UNet3D take (B, C, R, V, P)
         checkpoint_primal=CHECKPOINT_PRIMAL,
-        checkpoint_dual=CHECKPOINT_DUAL,
+        checkpoint_dual=CHECKPOINT_DUAL and exp.dual not in ("UNet2D", "UNet3D"),
     ).to(device)
  
     n = lambda m: sum(p.numel() for p in m.parameters())
     logger.info(f"Parameters - primal {n(primal_layers):,} | dual {n(dual_layers):,} | total {n(model):,}")
     return model
 
-def train(exp: Experiment, scan, norm_value, device, data_device, args):
+def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
 
     scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
@@ -215,16 +218,6 @@ def train(exp: Experiment, scan, norm_value, device, data_device, args):
     logger.info(f"Experiment {exp} | epochs {args.epochs} | images {N_IMGS} | device {device}")
     if exp.graph_mode is not None:
         logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
-
-    # Create the synthetic dataset
-    train_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS,
-                                 noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
-                                 sigma=SIGMA, seed=args.seed)                     # new images every epoch
-    val_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS_VAL,
-                               noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
-                               sigma=SIGMA, seed=args.seed + 1, fixed=True)       # same images every epoch
-    train_loader = DataLoader(train_set, batch_size=BATCH_SIZE, shuffle=False)
-    val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False)
 
     model = build_model(exp, scan, norm_value, device)
     
@@ -250,7 +243,7 @@ def train(exp: Experiment, scan, norm_value, device, data_device, args):
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
 
-    _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device)
+    _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device)
     sino_plane = central_direct_plane(scan)
 
     @torch.no_grad()
@@ -352,34 +345,55 @@ def train(exp: Experiment, scan, norm_value, device, data_device, args):
 
 
 def smoke(exp: Experiment, scan, norm_value, device, data_device, args) -> bool:
+    """One training step per experiment (forward, backward, optimizer step), set up
+    exactly like train(): AMP on CUDA and AdamW, so the peak memory shown is what
+    training will really need."""
     seed_everything(args.seed, device)
-    model = out = loss = None
+    model = opt = out = loss = None
     try:
         model = build_model(exp, scan, norm_value, device)
-        ds = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=args.smoke_batch, seed=args.seed)
-        sino, _, img = next(iter(DataLoader(ds, batch_size=args.smoke_batch)))
-        if device.type == "cuda":
+        model.train()
+
+        # one batch of data
+        n = args.smoke_batch
+        ds = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=n, seed=args.seed)
+        sino, _, img = next(iter(DataLoader(ds, batch_size=n)))
+        sino = sino.to(device).float().unsqueeze(1)          # (B, 1, R, V, P)
+        img = img.to(device).float()                         # (B, W, D, H)
+
+        # same settings as train()
+        use_amp = device.type == "cuda"
+        opt = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+        if use_amp:
             torch.cuda.reset_peak_memory_stats()
+
+        # one training step
         t0 = time.time()
-        out = model(sino.to(device).float().unsqueeze(1))
-        loss = nn.functional.mse_loss(out, img.to(device).float())
+        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+            out = model(sino)
+            loss = nn.functional.mse_loss(out.float(), img)
         loss.backward()
-        peak = (f" | peak {torch.cuda.max_memory_allocated() / 1e9:.2f} GB"
-                if device.type == "cuda" else "")
+        opt.step()                                           # creates the Adam moments, as in training
+        elapsed = time.time() - t0
+
         assert out.shape == img.shape, f"output {tuple(out.shape)} vs image {tuple(img.shape)}"
-        logger.info(f"SMOKE OK   {exp.name}: loss {loss.item():.3e}, "
-                    f"{time.time() - t0:.1f}s fwd+bwd (batch {args.smoke_batch}){peak}")
+        peak = f" | peak {torch.cuda.max_memory_allocated() / 1e9:.2f} GB" if use_amp else ""
+        logger.info(f"SMOKE OK   {exp.name}: loss {loss.item():.3e}, {elapsed:.1f}s step "
+                    f"(batch {n}){peak}")
         return True
+
     except Exception:
         logger.error(f"SMOKE FAIL {exp.name}:\n{traceback.format_exc()}")
         return False
+
     finally:
-        del model, out, loss
+        # free everything before the next experiment
+        del model, opt, out, loss
         gc.collect()
-        if device.type == "mps":
-            torch.mps.empty_cache()
-        elif device.type == "cuda":
+        if device.type == "cuda":
             torch.cuda.empty_cache()
+        elif device.type == "mps":
+            torch.mps.empty_cache()
     
 
 if __name__ == "__main__":
@@ -440,9 +454,19 @@ if __name__ == "__main__":
         results = {e.name: smoke(e, scan, norm_value, device, data_device, args) for e in experiments}
         print("\nSmoke test:", ", ".join(f"{k}={'OK' if v else 'FAIL'}" for k, v in results.items()))
         sys.exit(0 if all(results.values()) else 1)
+
+    # Create the datasets
+    train_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS,
+                                 noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
+                                 sigma=SIGMA, seed=args.seed)                     # new images every epoch
+    val_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS_VAL,
+                               noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
+                               sigma=SIGMA, seed=args.seed + 1000, fixed=True)    # same images every epoch
+    train_loader = DataLoader(train_set, batch_size=BATCH_SIZE, shuffle=False)
+    val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False)
  
     for exp in experiments:
         try:
-            train(exp, scan, norm_value, device, data_device, args)
+            train(exp, scan, norm_value, device, data_device, train_loader, val_loader, args)
         except Exception:
             logger.error(f"Experiment {exp.name} failed:\n{traceback.format_exc()}")

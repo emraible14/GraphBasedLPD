@@ -27,3 +27,8 @@ for mode, axial in [("local", "shift"), ("axial", "shift"), ("plane", "shift")]:
     g_old, = torch.autograd.grad(y_old.pow(2).sum(), x)
     print(f"{mode:6s} out diff {(y_new - y_old).abs().max().item():.1e}  "
           f"grad diff {(g_new - g_old).abs().max().item():.1e}")      # both ~1e-15
+
+    y_sp = GraphAggregate(use_sparse=True)(x, **g.as_kwargs())
+    g_sp, = torch.autograd.grad(y_sp.pow(2).sum(), x)
+    print(f"       sparse out diff {(y_sp - y_old).abs().max().item():.1e}  "
+          f"grad diff {(g_sp - g_old).abs().max().item():.1e}")
