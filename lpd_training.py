@@ -211,7 +211,7 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
     seed_everything(args.seed, device)
 
     scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    output_path = f"outputs/LPD/{scan_tag}/{exp.name}"
+    output_path = f"outputs/LPD/{scan_tag}/{exp.name}" + ("_pre" if args.pretrained_dual0 else "")
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
         return
@@ -223,6 +223,11 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
         logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
 
     model = build_model(exp, scan, norm_value, device)
+
+    if args.pretrained_dual0:
+        state = torch.load(args.pretrained_dual0, map_location=device)
+        model.dual_layers[0].net.load_state_dict(state, strict=True)
+        logger.info(f"Loaded pretrained Xi_0 from {args.pretrained_dual0}")
     
 
     # weight decay on >1D weights only (skip biases / norm / scalar alphas)
@@ -429,6 +434,7 @@ if __name__ == "__main__":
     parser.add_argument("--smoke_batch", type=int, default=BATCH_SIZE)
     parser.add_argument("--force_cpu", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--pretrained_dual0", default=None)
     args = parser.parse_args()
 
     try:
