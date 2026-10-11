@@ -59,7 +59,7 @@ NUM_LPD_ITERATIONS: int = 3
 UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
-GUNET_CHECKPOINTING = True
+GUNET_CHECKPOINTING = False
 CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
 CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn't fit
 
@@ -90,14 +90,14 @@ class Experiment:
  
 EXPERIMENTS = {
     "2d": [
-        Experiment("2d_unet2d",       "UNet2D", "UNet2D"),
         Experiment("2d_glm_local",    "UNet2D", "GLM",   "local"),
         Experiment("2d_gunet_local",  "UNet2D", "GUNet", "local"),
+        Experiment("2d_unet2d",       "UNet2D", "UNet2D"),
     ],
     "3d": [
-        Experiment("3d_unet3d",       "UNet3D", "UNet3D"),
         Experiment("3d_glm_shift",    "UNet3D", "GLM",   "axial"),
         Experiment("3d_gunet_shift",  "UNet3D", "GUNet", "axial"),
+        Experiment("3d_unet3d",       "UNet3D", "UNet3D"),
     ],
     "control": [
         Experiment("ctrl_unet3d_gunet_local", "UNet3D", "GUNet", "local"),
@@ -200,7 +200,7 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
         primal_3d=(exp.primal == "UNet3D"),
         dual_3d=(exp.dual != "UNet2D"),          # graph duals and UNet3D take (B, C, R, V, P)
         checkpoint_primal=CHECKPOINT_PRIMAL,
-        checkpoint_dual=CHECKPOINT_DUAL and exp.dual not in ("UNet2D", "UNet3D"),
+        checkpoint_dual=CHECKPOINT_DUAL and exp.dual in ("UNet2D", "UNet3D"),
     ).to(device)
  
     n = lambda m: sum(p.numel() for p in m.parameters())
@@ -212,6 +212,9 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
 
     scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
     output_path = f"outputs/LPD/{scan_tag}/{exp.name}"
+    if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
+        print(f"{exp.name} already finished, skipping")
+        return
     os.makedirs(output_path, exist_ok=True)
 
     file_name = init_logger(output_path)
@@ -272,10 +275,21 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
                                 f"{exp.name} | epoch {epoch + 1}/{args.epochs} | SL loss {sl_loss:.4e}")
         return sl_loss
 
+    ckpt_path = f"{output_path}/resume.pt"
     history = {k: [] for k in ("train_loss", "val_loss", "val_psnr", "val_ssim", "sl_loss")}
-    best_val = float("inf")
+    best_val, start_epoch = float("inf"), 0
+    
+    if args.resume and os.path.exists(ckpt_path):
+        ck = torch.load(ckpt_path, map_location=device, weights_only=False)
+        model.load_state_dict(ck["model"])
+        optimizer.load_state_dict(ck["optimizer"])
+        lr_scheduler.load_state_dict(ck["scheduler"])
+        scaler.load_state_dict(ck["scaler"])
+        history, best_val, file_name = ck["history"], ck["best_val"], ck["file_name"]
+        start_epoch = ck["epoch"] + 1
+        logger.info(f"Resumed from epoch {start_epoch}")
 
-    for epoch in tqdm(range(args.epochs)):
+    for epoch in tqdm(range(start_epoch, args.epochs)):
         model.train()
         running_loss = 0.0
 
@@ -329,6 +343,13 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
             if early_stopper.early_stop(running_loss, model, f"{output_path}/{file_name}_final_weights.pt"):
                 print("Early stopping activated!")
                 break
+
+        tmp = ckpt_path + ".tmp"
+        torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                    "scheduler": lr_scheduler.state_dict(), "scaler": scaler.state_dict(),
+                    "history": history, "best_val": best_val, "epoch": epoch,
+                    "file_name": file_name}, tmp)
+        os.replace(tmp, ckpt_path)        # atomic: a kill mid-save never corrupts the checkpoint
 
     torch.save(model.state_dict(), f"{output_path}/{file_name}_final_weights.pt")
     with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
@@ -407,6 +428,7 @@ if __name__ == "__main__":
     parser.add_argument("--smoke", action="store_true", help="one batch forward/backward per experiment, then exit")
     parser.add_argument("--smoke_batch", type=int, default=BATCH_SIZE)
     parser.add_argument("--force_cpu", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     try:
