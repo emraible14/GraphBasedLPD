@@ -1,0 +1,6 @@
+2026-10-11 12:08:52 | INFO | Saving logs to outputs/LPD/SmallPETScanner_mrd2/2d_unet2d/20261011_1208_logs.log...
+2026-10-11 12:08:52 | INFO | Experiment Experiment(name='2d_unet2d', primal='UNet2D', dual='UNet2D', graph_mode=None, axial='shift', glm_hidden=32) | epochs 200 | images 500 | device cuda
+2026-10-11 12:08:52 | INFO | Parameters - primal 6,430,851 | dual 6,431,427 | total 12,862,278
+2026-10-11 12:18:06 | INFO | Epoch 1/200 - train 2.507e-01 | val 7.430e-02 | PSNR 12.02 | SSIM 0.105 | VRAM0.23 GB
+2026-10-11 12:18:07 | INFO | Shepp-Logan loss: 0.029392
+2026-10-11 12:27:32 | INFO | Epoch 2/200 - train 3.538e-02 | val 4.022e-02 | PSNR 14.63 | SSIM 0.204 | VRAM0.23 GB

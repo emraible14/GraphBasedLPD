@@ -1,0 +1,13 @@
+2026-10-11 12:08:52 | INFO | Saving logs to outputs/LPD/SmallPETScanner_mrd2/2d_unet2d/20261011_1208_logs.log...
+2026-10-11 12:08:52 | INFO | Experiment Experiment(name='2d_unet2d', primal='UNet2D', dual='UNet2D', graph_mode=None, axial='shift', glm_hidden=32) | epochs 200 | images 500 | device cuda
+2026-10-11 12:08:52 | INFO | Parameters - primal 6,430,851 | dual 6,431,427 | total 12,862,278
+2026-10-11 12:18:06 | INFO | Epoch 1/200 - train 2.507e-01 | val 7.430e-02 | PSNR 12.02 | SSIM 0.105 | VRAM0.23 GB
+2026-10-11 12:18:07 | INFO | Shepp-Logan loss: 0.029392
+2026-10-11 12:27:32 | INFO | Epoch 2/200 - train 3.538e-02 | val 4.022e-02 | PSNR 14.63 | SSIM 0.204 | VRAM0.23 GB
+2026-10-11 12:37:02 | INFO | Epoch 3/200 - train 2.161e-02 | val 2.272e-02 | PSNR 16.89 | SSIM 0.275 | VRAM0.23 GB
+2026-10-11 12:46:25 | INFO | Epoch 4/200 - train 1.713e-02 | val 1.023e-02 | PSNR 19.86 | SSIM 0.331 | VRAM0.23 GB
+2026-10-11 12:55:38 | INFO | Epoch 5/200 - train 1.214e-02 | val 7.209e-03 | PSNR 21.59 | SSIM 0.407 | VRAM0.23 GB
+2026-10-11 13:05:00 | INFO | Epoch 6/200 - train 1.009e-02 | val 5.679e-03 | PSNR 22.47 | SSIM 0.432 | VRAM0.23 GB
+2026-10-11 13:05:00 | INFO | Shepp-Logan loss: 0.005484
+2026-10-11 13:14:29 | INFO | Epoch 7/200 - train 8.467e-03 | val 6.527e-03 | PSNR 22.21 | SSIM 0.454 | VRAM0.23 GB
+2026-10-11 13:23:47 | INFO | Epoch 8/200 - train 7.187e-03 | val 5.665e-03 | PSNR 22.71 | SSIM 0.425 | VRAM0.23 GB

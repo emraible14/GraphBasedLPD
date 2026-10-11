@@ -1,0 +1,76 @@
+2026-10-09 22:36:14 | INFO | Saving logs to outputs/LPD/SmallPETScanner_mrd2/2d_gunet_local/20261009_2236_logs.log...
+2026-10-09 22:36:14 | INFO | Experiment Experiment(name='2d_gunet_local', primal='UNet2D', dual='GUNet', graph_mode='local', axial='shift', glm_hidden=32) | epochs 200 | images 500 | device cuda
+2026-10-09 22:36:14 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 1.179, 'adjacent_views': 1.195, 'by_shift': {-4: 7.032, -3: 5.93, -2: 4.78, -1: 3.737, 0: 2.655, 1: 1.764, 2: 1.179, 3: 1.755, 4: 2.658}}
+2026-10-09 22:36:14 | INFO | SinoHierarchy: 3 pooling levels, views only
+  L0: SinoGraph[local]: 72 views x 39 planes = 2808 nodes, 5616 edges (78 wrap, flip_shift=2), in-degree 2-2, weights 0.999-0.999
+  L1: SinoGraph[local@L1]: 36 views x 39 planes = 1404 nodes, 2808 edges (78 wrap, flip_shift=2), in-degree 2-2, weights 0.996-0.996
+  L2: SinoGraph[local@L2]: 18 views x 39 planes = 702 nodes, 1404 edges (78 wrap, flip_shift=2), in-degree 2-2, weights 0.985-0.985
+  L3: SinoGraph[local@L3]: 9 views x 39 planes = 351 nodes, 702 edges (78 wrap, flip_shift=2), in-degree 2-2, weights 0.940-0.940
+2026-10-09 22:36:15 | INFO | Parameters - primal 6,430,851 | dual 6,314,243 | total 12,745,094
+2026-10-09 22:36:18 | INFO | Resumed from epoch 31
+2026-10-09 22:36:21 | ERROR | Experiment 2d_gunet_local failed:
+Traceback (most recent call last):
+  File "/home/maia-user/GraphBasedLPD/lpd_training.py", line 492, in <module>
+    train(exp, scan, norm_value, device, data_device, train_loader, val_loader, args)
+  File "/home/maia-user/GraphBasedLPD/lpd_training.py", line 305, in train
+    output_img = model(sino_noisy)
+                 ^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1778, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1789, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/lpd.py", line 148, in forward
+    h = h + self._dual(i, torch.cat(sinos, dim=1))
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/lpd.py", line 114, in _dual
+    return self._dual_apply(i, x)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/lpd.py", line 98, in _dual_apply
+    return self.dual_layers[i](x)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1778, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1789, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/lpd.py", line 27, in forward
+    return self.net(x, self.hier)
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1778, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1789, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/gunet.py", line 157, in forward
+    x = self._run_block(encoder, x, hier.graphs[level])
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/gunet.py", line 122, in _run_block
+    x = checkpoint(module, x, use_reentrant=False, **kw) if use_ckpt else module(x, **kw)
+                                                                          ^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1778, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1789, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/glm.py", line 166, in forward
+    x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift).reshape(B * N, -1, R)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1778, in _wrapped_call_impl
+    return self._call_impl(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/nn/modules/module.py", line 1789, in _call_impl
+    return forward_call(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/glm.py", line 104, in forward
+    return self._spmm(x_src, edge_index, w, x.size(1))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/maia-user/GraphBasedLPD/models/glm.py", line 120, in _spmm
+    out = torch.sparse.mm(A, dense)                     # (num_out, B*C*R)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 118.00 MiB. GPU 0 has a total capacity of 15.55 GiB of which 56.44 MiB is free. Process 3515183 has 11.03 GiB memory in use. Process 3588752 has 4.47 GiB memory in use. Of the allocated memory 4.21 GiB is allocated by PyTorch, and 107.82 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+
