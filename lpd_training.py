@@ -28,6 +28,7 @@ warnings.filterwarnings("ignore", message="Sparse invariant checks")
 from dataclasses import dataclass
  
 import array_api_compat.torch as xp
+from functools import partial
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
@@ -46,6 +47,7 @@ from models.gunet import GUNet
 from models.lpd import LPD, GraphDual
 from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
+from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import SmallPETScanner, MiniPETScanner
 from utils.sino_graph_2 import build_graph, build_hierarchy, check_wrap
 from utils.training_utils import central_direct_plane, central_slice_metrics, EarlyStopper, get_shepp_logan_sino, get_vram, init_logger, seed_everything
@@ -59,20 +61,24 @@ NUM_LPD_ITERATIONS: int = 3
 UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
-GUNET_CHECKPOINTING = False
+GUNET_CHECKPOINTING = True
 CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
 CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn't fit
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_GRAD_NORM: float = 5.0
+MAX_LR = 2 * LEARNING_RATE
+MAX_GRAD_NORM: float = 1.0
 USE_EARLY_STOPPING: bool = True
 
 # Dataset parameters
 BATCH_SIZE: int = 4
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
+POOL_SIZE = 2000
+PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
+BLUR_SIGMA_MM: float = 2.0     # isotropic Gaussian blur (mm); FWHM = 2.355 * sigma
 # Noise and blur parameters
 NOISE_INTERVAL: tuple = [0.1, 1.2]
 BLUR_KERNEL: int = 5
@@ -147,7 +153,9 @@ def dual_in_channels(i: int) -> int:
  
  
 def build_unets(kind: str, n_iter: int, in_channels, dual: bool) -> nn.ModuleList:
-    cls, norm = (UNet2D, nn.BatchNorm2d) if kind == "UNet2D" else (UNet3D, nn.BatchNorm3d)
+    # cls, norm = (UNet2D, nn.BatchNorm2d) if kind == "UNet2D" else (UNet3D, nn.BatchNorm3d)
+    cls = UNet2D if kind == "UNet2D" else UNet3D
+    norm = partial(nn.GroupNorm, 8)          # norm(c) -> GroupNorm(8 groups, c channels); works in 2D and 3D
     return nn.ModuleList([
         cls(in_channels=in_channels(i), out_channels=1, num_layers=UNET_LAYERS,
             features_start=UNET_FEATURES, kernel_size=UNET_KERNEL,
@@ -239,7 +247,7 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
         {'params': no_decay, 'weight_decay': 0}
     ], lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
-                          max_lr=5*LEARNING_RATE,  # taken from Simone's implementation
+                          max_lr=MAX_LR,
                           steps_per_epoch=len(train_loader),
                           epochs=args.epochs)
 
@@ -295,6 +303,8 @@ def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, 
         logger.info(f"Resumed from epoch {start_epoch}")
 
     for epoch in tqdm(range(start_epoch, args.epochs)):
+        train_loader.dataset.set_epoch(epoch)
+        
         model.train()
         running_loss = 0.0
 
@@ -484,12 +494,20 @@ if __name__ == "__main__":
         sys.exit(0 if all(results.values()) else 1)
 
     # Create the datasets
-    train_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS,
-                                 noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
-                                 sigma=SIGMA, seed=args.seed)                     # new images every epoch
-    val_set = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS_VAL,
-                               noise_interval=NOISE_INTERVAL, kernel_size=BLUR_KERNEL,
-                               sigma=SIGMA, seed=args.seed + 1000, fixed=True)    # same images every epoch
+    scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
+    shape = tuple(scan.proj.in_shape)
+    train_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
+                               POOL_SIZE, tuple(scan.proj.in_shape), seed=args.seed,
+                               voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    val_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
+                                 N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.seed + 1000,
+                                 voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    
+    train_set = PooledEllipsoids(train_pool, scan.proj, data_device, N_IMGS, noise_interval=NOISE_INTERVAL,
+                                 blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed)
+    val_set = PooledEllipsoids(val_pool, scan.proj, data_device, N_IMGS_VAL, noise_interval=NOISE_INTERVAL,
+                               blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed + 1000, fixed=True)
+
     train_loader = DataLoader(train_set, batch_size=BATCH_SIZE, shuffle=False)
     val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False)
  

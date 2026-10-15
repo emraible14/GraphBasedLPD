@@ -8,7 +8,7 @@ import numpy as np
 import odl
 import torch
 from einops import rearrange
-from torchvision.transforms import functional as F
+import torch.nn.functional as F
 from torchmetrics.functional.image import (peak_signal_noise_ratio,
                                            structural_similarity_index_measure)
 from loguru import logger
@@ -90,46 +90,14 @@ class EarlyStopper:
                 return True  # Stop the training
         return False
     
-def get_shepp_logan_sino(scan: Scanner, device, data_device = None, noise_level: float = 0.5, generator = None):
-    # Create shepp-logan phantom
-    # Create a 3D uniform space
-    uniform_space: odl.DiscretizedSpace = odl.uniform_discr(
-        min_pt=(0.0, -20.0, -20.0),
-        max_pt=(0.5, 20.0, 20.0),
-        shape=(
-            scan.IMG_WIDTH,
-            scan.IMG_HEIGHT,
-            scan.IMG_DEPTH * 2,
-        ),  # double the depth to have enough space for the central slices
-        dtype="float32",
-    )
- 
-    # Create a 3D Shepp-Logan phantom and convert it to a PyTorch tensor
-    sl_phantom: odl.DiscretizedSpaceElement = odl.phantom.shepp_logan(
-        space=uniform_space, modified=True
-    )
- 
-    # Get the central slices of the Shepp-Logan phantom
-    slice_start = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1
-    slice_end = scan.IMG_DEPTH + scan.IMG_DEPTH // 2
-    img: torch.Tensor = rearrange(
-        torch.tensor(sl_phantom, dtype=torch.float32).flip(1),
-        "w h d -> h d w",
-    )[:, slice_start:slice_end, :]
- 
-    # Normalise the Shepp-Logan phantom
-    img = torch.clamp(img, 0, 1)
- 
+def get_shepp_logan_sino(scan: Scanner, device, data_device = None, noise_level: float = 0.5, generator = None, box_mm=80.0, sigma_mm=2.0):
+    img = make_shepp_logan_mm(scan, box_mm).to(data_device)
+    
     # Apply Gaussian blur to the image
-    img_blur = F.gaussian_blur(
-        img,
-        kernel_size=5,
-        sigma=2.0,
-    )
- 
+    img_blur = blur_mm(img, scan.VOXEL_SIZE, sigma_mm)
+
     # Foward project the Shepp-Logan phantom to obtain the sinogram
-    img_blur = torch.as_tensor(img_blur, dtype=torch.float32, device=data_device)
-    sino: torch.Tensor = scan.proj(img_blur)
+    sino = scan.proj(img_blur)
  
     # Clamp the sinogram to be non-negative
     x_noisy = torch.clamp_min(sino, 0)
@@ -178,3 +146,55 @@ def central_direct_plane(scan: Scanner) -> int:
     ld = scan.lor_desc
     direct = (torch.as_tensor(ld.start_plane_index) == torch.as_tensor(ld.end_plane_index)).nonzero().flatten()
     return int(direct[len(direct) // 2])
+
+def gaussian_blur_3d(img, kernel_size=5, sigma=2.0):
+    """Separable Gaussian blur of a (W, D, H) volume along all three axes.
+    kernel_size / sigma: one value or one per axis (in voxels)."""
+    sigmas = (float(sigma),) * 3 if np.isscalar(sigma) else tuple(float(s) for s in sigma)
+    ksizes = (int(kernel_size),) * 3 if np.isscalar(kernel_size) else tuple(int(k) for k in kernel_size)
+    x = img[None, None]                                           # (1, 1, W, D, H)
+    for axis, (s, ks) in enumerate(zip(sigmas, ksizes)):
+        if s <= 0 or ks <= 1:
+            continue
+        k = ks // 2
+        t = torch.arange(-k, k + 1, dtype=img.dtype, device=img.device)
+        g = torch.exp(-t ** 2 / (2 * s ** 2))
+        g = g / g.sum()
+        shape = [1] * 5
+        shape[2 + axis] = 2 * k + 1
+        pad = [0] * 6                                             # F.pad order: H, D, W (last dim first)
+        pad[2 * (2 - axis)] = pad[2 * (2 - axis) + 1] = k
+        mode = "reflect" if k < img.shape[axis] else "replicate"  # reflect needs pad < size
+        x = F.conv3d(F.pad(x, pad, mode=mode), g.view(shape))
+    return x[0, 0]
+
+
+def blur_mm(img, voxel_size, sigma_mm):
+    """Isotropic Gaussian blur with sigma in mm, converted per axis with voxel_size (W, D, H) in mm.
+    Kernel truncated at 3 sigma."""
+    sig = [sigma_mm / float(v) for v in voxel_size]
+    ks = [2 * int(np.ceil(3 * s)) + 1 for s in sig]
+    return gaussian_blur_3d(img, ks, sig)
+
+
+def phantom_space(voxel_size, img_shape, box_mm=80.0):
+    """Cube of side box_mm (at least the scanner FOV) on the scanner's voxel grid, axes (W, D, H).
+    Ellipsoid parameters normalised to this cube mean the same mm on every scanner."""
+    vox = [float(v) for v in voxel_size]
+    L = max([box_mm] + [n * v for n, v in zip(img_shape, vox)])
+    shape = [max(int(round(L / v)), int(n)) for v, n in zip(vox, img_shape)]
+    return odl.uniform_discr([-L / 2] * 3, [L / 2] * 3, shape, dtype="float32")
+
+
+def make_shepp_logan_mm(scan, box_mm=80.0):
+    """Modified 3D Shepp-Logan in a box_mm cube, sampled on the scanner grid and centre-cropped
+    to the image (W, D, H). Same orientation as before; assumes square in-plane (W == H)."""
+    vox = [float(v) for v in scan.VOXEL_SIZE]                     # (W, D, H)
+    W, D, H = scan.IMG_SHAPE
+    L = max([box_mm] + [n * v for n, v in zip((W, D, H), vox)])
+    n = [max(int(round(L / v)), m) for v, m in zip(vox, (W, D, H))]
+    space = odl.uniform_discr([-L / 2] * 3, [L / 2] * 3, (n[0], n[2], n[1]), dtype="float32")  # odl z = axial
+    sl = torch.tensor(odl.phantom.shepp_logan(space, modified=True).asarray(), dtype=torch.float32).flip(1)
+    vol = rearrange(sl, "w h d -> h d w")
+    s = [(a - b) // 2 for a, b in zip(vol.shape, (W, D, H))]
+    return torch.clamp(vol[s[0]:s[0] + W, s[1]:s[1] + D, s[2]:s[2] + H], 0, 1)

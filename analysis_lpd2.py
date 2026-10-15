@@ -300,10 +300,14 @@ def make_shepp_logan(scan, data_device):
     space = odl.uniform_discr(min_pt=(0.0, -20.0, -20.0), max_pt=(0.5, 20.0, 20.0),
                               shape=(scan.IMG_WIDTH, scan.IMG_HEIGHT, scan.IMG_DEPTH * 2), dtype="float32")
     phantom = odl.phantom.shepp_logan(space=space, modified=True)
+
+    
+    
     s0, s1 = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1, scan.IMG_DEPTH + scan.IMG_DEPTH // 2
     img = rearrange(torch.tensor(phantom.asarray(), dtype=torch.float32).flip(1), "w h d -> h d w")[:, s0:s1, :]
     img = torch.clamp(img, 0, 1)
-    img = TF.gaussian_blur(img, kernel_size=5, sigma=2.0)
+    img = gaussian_blur_3d(img, kernel_size=5, sigma=2.0)
+    
     return img.float().to(data_device)
 
 

@@ -10,6 +10,8 @@ from torch.utils.data import Dataset
 from torchvision.transforms import functional as F
 from torch_geometric.data import Dataset as GraphDataset, Data
 
+from utils.training_utils import gaussian_blur_3d, phantom_space, blur_mm
+
 import os
 
 class RandomEllipsoids(Dataset):
@@ -27,6 +29,8 @@ class RandomEllipsoids(Dataset):
         sigma: float = 2.0,
         seed: int = 0,
         fixed: bool = False,
+        phantom_box_mm: float = 80.0,
+        blur_sigma_mm: float = 2.0
     ):
         """Initialise the MixedShapes dataset.
 
@@ -55,9 +59,13 @@ class RandomEllipsoids(Dataset):
 
         # Image parameters
         self.n_imgs = n_imgs
+
+        self.voxel_size = [float(v) for v in projector.voxel_size]       # (W, D, H) in mm
+        self.blur_sigma_mm = blur_sigma_mm
+        self.space = phantom_space(self.voxel_size, projector.in_shape, phantom_box_mm)
         
-        diag_ceil = int(np.ceil(diag))
-        self.space = odl.uniform_discr([0]*3, [diag_ceil]*3, [diag_ceil]*3, dtype='float32')
+        # diag_ceil = int(np.ceil(diag))
+        # self.space = odl.uniform_discr([0]*3, [diag_ceil]*3, [diag_ceil]*3, dtype='float32')
         self.axes_len = self.projector.in_shape
         
         self.axes_scale = axes_scale
@@ -146,11 +154,7 @@ class RandomEllipsoids(Dataset):
         image = self.generate_3d_ellipsoids()
 
         # Apply Gaussian blur to the image
-        image_blur = F.gaussian_blur(
-            image,
-            kernel_size=[self.kernel_size, self.kernel_size],
-            sigma=[self.sigma, self.sigma],
-        )
+        image_blur = blur_mm(image, self.voxel_size, self.blur_sigma_mm)
 
         # Project the ellipsoids to generate the sinogram
         sino_blur = self.projector(image_blur)

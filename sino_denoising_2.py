@@ -27,7 +27,7 @@ import traceback
 import warnings
 warnings.filterwarnings("ignore", message="Sparse invariant checks")
 from dataclasses import dataclass
-from utils.dataset import RandomEllipsoids
+from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 import argparse
 from tqdm import tqdm
 import numpy as np, random
@@ -40,7 +40,7 @@ sys.path.append(os.getcwd())
 import matplotlib.pyplot as plt
 from utils.scanners import MiniPETScanner, SmallPETScanner
 from utils.sino_graph_2 import build_graph, check_wrap, build_hierarchy, MODES, AXIAL
-from utils.training_utils import EarlyStopper, init_logger, get_shepp_logan_sino, get_vram, seed_everything
+from utils.training_utils import init_logger, get_shepp_logan_sino, get_vram, seed_everything
 from models.glm import GLMNetwork
 from models.gunet import GUNet
 from models.lpd import GraphDual
@@ -54,22 +54,25 @@ from torch.nn.utils import clip_grad_norm_
 # Architecture parameters
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
-GUNET_CHECKPOINTING = False
+GUNET_CHECKPOINTING = True
  
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_GRAD_NORM: float = 5.0
-USE_EARLY_STOPPING: bool = False
+MAX_LR = 2 * LEARNING_RATE
+MAX_GRAD_NORM: float = 1.0
  
 # Dataset parameters
 BATCH_SIZE: int = 4
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
+POOL_SIZE: int = 2000
 # Noise and blur parameters
 NOISE_INTERVAL: tuple = [0.1, 1.2]
 BLUR_KERNEL: int = 5
 SIGMA: float = 2.0
+PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
+BLUR_SIGMA_MM: float = 2.0     # isotropic Gaussian blur (mm); FWHM = 2.355 * sigma
  
  
 @dataclass(frozen=True)
@@ -201,19 +204,18 @@ def train(exp: Denoiser, scan, device, data_device, data_loader, val_loader, arg
         {'params': no_decay, 'weight_decay': 0}
     ], lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
-                          max_lr=5*LEARNING_RATE,  # taken from Simone's implementation
+                          max_lr=MAX_LR,
                           steps_per_epoch=len(data_loader),
                           epochs=num_epochs)
  
  
     loss_fn = nn.MSELoss()
-    early_stopper = EarlyStopper(patience=20)
  
     # float16 autocast + GradScaler only on CUDA; plain float32 on CPU
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
  
-    x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device)
+    x_sl, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
  
     def eval_shepp_logan(epoch_number):
         x_pred_sl = denoise_single(model, x_noisy_sl)
@@ -246,6 +248,8 @@ def train(exp: Denoiser, scan, device, data_device, data_loader, val_loader, arg
     min_val_loss = float('inf')
  
     for epoch in tqdm(range(num_epochs)):
+        data_loader.dataset.set_epoch(epoch)
+        
         model.train()
         running_loss = 0.0
  
@@ -297,11 +301,6 @@ def train(exp: Denoiser, scan, device, data_device, data_loader, val_loader, arg
  
         if epoch % 5 == 0:
             history["sl_loss"].append((epoch, eval_shepp_logan(epoch)))
- 
-        if USE_EARLY_STOPPING and epoch > 100:
-            if early_stopper.early_stop(running_loss, model.net, weights_path):
-                print("Early stopping activated!")
-                break
  
     # final evaluation
     history["sl_loss"].append((epoch, eval_shepp_logan(epoch)))
@@ -372,21 +371,21 @@ if __name__ == "__main__":
         denoisers = list(ALL_DENOISERS.values())
     else:
         denoisers = DENOISERS[args.family]
- 
+
     # build dataset -- same data settings and seeds as lpd_training.py
-    synthetic_dataset = RandomEllipsoids(
-        data_device,
-        projector=scan.proj,
-        n_imgs=N_IMGS,
-        noise_interval=NOISE_INTERVAL,
-        kernel_size=BLUR_KERNEL,
-        sigma=SIGMA,
-        seed=args.seed
-    )
+    scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
+    shape = tuple(scan.proj.in_shape)
+    train_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
+                                   POOL_SIZE, shape, seed=args.seed, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    val_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
+                                 N_IMGS_VAL, shape, seed=args.seed + 1000, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    
+    synthetic_dataset = PooledEllipsoids(train_pool, scan.proj, data_device, N_IMGS, noise_interval=NOISE_INTERVAL,
+                                         blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed)
+    val_dataset = PooledEllipsoids(val_pool, scan.proj, data_device, N_IMGS_VAL, noise_interval=NOISE_INTERVAL,
+                                   blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed + 1000, fixed=True)
+     
     data_loader = DataLoader(synthetic_dataset, batch_size=BATCH_SIZE, shuffle=False)
- 
-    val_dataset = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=N_IMGS_VAL, noise_interval=NOISE_INTERVAL,
-                               kernel_size=BLUR_KERNEL, sigma=SIGMA, seed=args.seed + 1000, fixed=True)
     val_loader = DataLoader(val_dataset, batch_size=BATCH_SIZE, shuffle=False)
  
     for exp in denoisers:
