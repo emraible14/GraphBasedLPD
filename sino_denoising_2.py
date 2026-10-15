@@ -38,8 +38,8 @@ from loguru import logger
 sys.path.append(os.getcwd())
  
 import matplotlib.pyplot as plt
-from utils.scanners import MiniPETScanner, SmallPETScanner
-from utils.sino_graph_2 import build_graph, check_wrap, build_hierarchy, MODES, AXIAL
+from utils.scanners import Scanner, MiniPETScanner, SmallPETScanner, MiniPETSlabScanner
+from utils.sino_graph_2 import build_graph, check_wrap, build_hierarchy
 from utils.training_utils import init_logger, get_shepp_logan_sino, get_vram, seed_everything
 from models.glm import GLMNetwork
 from models.gunet import GUNet
@@ -99,7 +99,7 @@ DENOISERS = {
     ],
 }
 ALL_DENOISERS = {d.name: d for fam in DENOISERS.values() for d in fam}
-SCANNERS = ['SmallPET', 'MiniPET']
+SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab']
  
  
 @torch.no_grad()  # FIX: evaluation must not build an autograd graph
@@ -169,12 +169,11 @@ def build_denoiser(exp: Denoiser, scan, device) -> GraphDual:
     raise ValueError(f"unknown denoiser model {exp.model!r}")
  
  
-def train(exp: Denoiser, scan, device, data_device, data_loader, val_loader, args):
+def train(exp: Denoiser, scan: Scanner, device, data_device, data_loader, val_loader, args):
     seed_everything(args.seed, device)
     num_epochs = args.epochs
  
-    tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    output_path = f"outputs/Denoiser/{tag}/{exp.name}"
+    output_path = f"outputs/Denoiser/{scan.tag()}/{exp.name}"
  
     if not os.path.exists(output_path):
         os.makedirs(output_path)
@@ -327,6 +326,7 @@ if __name__ == "__main__":
     parser.add_argument("--only", default=None, choices=list(ALL_DENOISERS),
                         help="train a single denoiser by name")
     parser.add_argument("--scan", default='SmallPET', choices=list(SCANNERS))
+    parser.add_argument("--slab_rings", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--force_cpu", action="store_true")
@@ -361,6 +361,8 @@ if __name__ == "__main__":
         scan = SmallPETScanner(data_device)
     elif args.scan == 'MiniPET':
         scan = MiniPETScanner(data_device)
+    elif args.scan == 'MiniPETSlab':
+        scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
     else:
         print(f"Incorrect scanner {args.scan} passed. Defaulting to 'SmallPET'")
         scan = SmallPETScanner(data_device)
@@ -373,12 +375,10 @@ if __name__ == "__main__":
         denoisers = DENOISERS[args.family]
 
     # build dataset -- same data settings and seeds as lpd_training.py
-    scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    shape = tuple(scan.proj.in_shape)
-    train_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
-                                   POOL_SIZE, shape, seed=args.seed, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
-    val_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
-                                 N_IMGS_VAL, shape, seed=args.seed + 1000, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    train_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
+                                   POOL_SIZE, tuple(scan.proj.in_shape), seed=args.seed, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
+    val_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
+                                 N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.seed + 1000, voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
     
     synthetic_dataset = PooledEllipsoids(train_pool, scan.proj, data_device, N_IMGS, noise_interval=NOISE_INTERVAL,
                                          blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed)

@@ -74,6 +74,13 @@ class Scanner:
         self.proj.show_geometry(ax1)
         plt.show()
 
+    def tag(self):
+        """Folder / pool name: e.g. SmallPETScanner_mrd2, MiniPETSlabScanner8_mrd0."""
+        name = self.__name__
+        if isinstance(self, MiniPETSlabScanner):
+            name += str(self.NUM_RINGS)
+        return f"{name}_mrd{self.MAX_RING_DIFFERENCE}"
+
 
 class MiniPETScanner(Scanner):
 
@@ -126,5 +133,17 @@ class SmallPETScanner(Scanner):
     def __init__(self, device, max_ring_difference: int = None):
         if max_ring_difference is not None:
             self.MAX_RING_DIFFERENCE = max_ring_difference   # instance override, read by Scanner.__init__
+        super().__init__(device)
+
+class MiniPETSlabScanner(MiniPETScanner):
+    """Central axial slab of MiniPET: identical in-plane geometry, ring pitch and voxel size,
+    only `num_rings` rings / image slices (MRD 0, so planes are independent)."""
+
+    def __init__(self, device, num_rings: int = 8):
+        pitch = 2 * MiniPETScanner.DISTANCE_BETWEEN_RINGS / (MiniPETScanner.NUM_RINGS - 1)
+        self.NUM_RINGS = self.IMG_DEPTH = num_rings
+        self.DISTANCE_BETWEEN_RINGS = pitch * (num_rings - 1) / 2       # keep the ring pitch
+        self.IMG_SHAPE = (self.IMG_WIDTH, num_rings, self.IMG_HEIGHT)
+        self.VOXEL_SIZE = MiniPETScanner.VOXEL_SIZE                     # keep the voxel size
         super().__init__(device)
 
