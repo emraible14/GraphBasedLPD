@@ -13,9 +13,14 @@ Parts (run all by default, or pick some with flags):
     --sparse        Shepp-Logan phantom from a small number of sampled LORs (low-count list-mode
                     data histogrammed to a sinogram), one figure per --num_lors -> sl_sparse_<N>_<scanner>.png
 
-Models are always the ones trained on --train_scan (default SmallPET). Evaluating them on
-MiniPET tests how they transfer to a different geometry: the same weights are rebuilt with
-the MiniPET projector, graph and hierarchy.
+Models are always the ones trained on --train_scan (default SmallPET; MiniPETSlab uses
+--slab_rings). Evaluating them on another scanner tests how they transfer to a different
+geometry: the same weights are rebuilt with that scanner's projector, graph and hierarchy.
+Typical: train on MiniPETSlab, evaluate on the full MiniPET.
+
+Data matches the training pipeline: phantoms in a PHANTOM_BOX_MM cube and an isotropic
+BLUR_SIGMA_MM blur (lpd_training.py), so the same seed is the same physical object on every
+scanner. Caches made with other data settings are ignored and recomputed.
 
 Efficiency
     - each checkpoint is read from disk once and reused for every scanner
@@ -31,6 +36,7 @@ Usage (from the project root, next to lpd_training.py)
     python analyze_lpd.py --sl --sparse --scans SmallPET
     python analyze_lpd.py --noise_sweep --n_test 10 --scans MiniPET --batch 1
     python analyze_lpd.py --replot                          # redraw all figures from the cache
+    python analyze_lpd.py --train_scan MiniPETSlab --slab_rings 8 --scans MiniPET --batch 1
 """
 import argparse
 import csv
@@ -48,22 +54,20 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import odl
 import torch
-from einops import rearrange
 from loguru import logger
 from matplotlib.gridspec import GridSpec
 from torchmetrics.functional.image import structural_similarity_index_measure
-from torchvision.transforms import functional as TF
 
 sys.path.append(os.getcwd())
 
-from lpd_training import ALL_EXPERIMENTS, BLUR_KERNEL, SIGMA, build_model
+from lpd_training import ALL_EXPERIMENTS, BLUR_SIGMA_MM, PHANTOM_BOX_MM, build_model
 from utils.dataset import RandomEllipsoids
-from utils.scanners import MiniPETScanner, SmallPETScanner
-from utils.training_utils import central_direct_plane
+from utils.scanners import Scanner, MiniPETScanner, MiniPETSlabScanner, SmallPETScanner
+from utils.training_utils import blur_mm, central_direct_plane, make_shepp_logan_mm
 
-SCANNERS = {"SmallPET": SmallPETScanner, "MiniPET": MiniPETScanner}
+SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab"]
+CACHE_VERSION = 2          # bump when the evaluation data changes; old caches are then ignored
 
 # --------------------------------------------------------------------------- #
 # Styling
@@ -97,12 +101,17 @@ def group(exp):
     return "2d" if exp.primal == "UNet2D" else "3d"
 
 
+def is_pretrained(name):
+    """Runs started from a pretrained first dual are stored in folders ending in _pre."""
+    return name.endswith("_pre") or "_pre_" in name
+
+
 def style(name, exp, n_points=None):
     fam, var = family(exp), is_variant(exp)
     colour = FAMILY_COLOURS[fam][int(var)]
     st = dict(color=colour, linestyle="--" if var else "-", linewidth=1.8,
               marker=FAMILY_MARKER[fam], markersize=5,
-              markerfacecolor="white" if name != exp.name else colour)
+              markerfacecolor="white" if is_pretrained(name) else colour)
     if n_points:
         st["markevery"] = max(1, n_points // 10)
     return st
@@ -151,8 +160,8 @@ def pick_weights(d, prefer="final"):
     best = _newest(d, "*_best_val_weights.pt")
     resume = os.path.join(d, "resume.pt")
     resume = resume if os.path.exists(resume) else None
-    # if final and resume and os.path.getmtime(final) < os.path.getmtime(resume):
-    #     final = None                                    # final file is from an older run
+    if final and resume and os.path.getmtime(final) < os.path.getmtime(resume):
+        final = None                                    # final file is from an older run
     order = [(final, "final"), (resume, "resume"), (best, "best_val")]
     if prefer == "best":
         order = [(best, "best_val"), (final, "final"), (resume, "resume")]
@@ -280,7 +289,7 @@ def plot_curves_grid(curves, runs, path, panels, sharey):
 def make_test_phantoms(scan, data_device, n_test, seed):
     """Clean (sinogram, image) pairs, generated ONCE; noise is added per level later."""
     ds = RandomEllipsoids(data_device, projector=scan.proj, n_imgs=n_test, noise_interval=(1.0, 1.0),
-                          kernel_size=BLUR_KERNEL, sigma=SIGMA, seed=seed, fixed=True)
+                          phantom_box_mm=PHANTOM_BOX_MM, blur_sigma_mm=BLUR_SIGMA_MM, seed=seed, fixed=True)
     sinos, imgs = [], []
     for i in range(n_test):
         _, s, im = ds[i]
@@ -296,19 +305,9 @@ def poisson_noise(sino, level, seed, device):
 
 
 def make_shepp_logan(scan, data_device):
-    """Blurred 3D Shepp-Logan image (W, D, H), as in training_utils.get_shepp_logan_sino."""
-    space = odl.uniform_discr(min_pt=(0.0, -20.0, -20.0), max_pt=(0.5, 20.0, 20.0),
-                              shape=(scan.IMG_WIDTH, scan.IMG_HEIGHT, scan.IMG_DEPTH * 2), dtype="float32")
-    phantom = odl.phantom.shepp_logan(space=space, modified=True)
-
-    
-    
-    s0, s1 = scan.IMG_DEPTH - scan.IMG_DEPTH // 2 - 1, scan.IMG_DEPTH + scan.IMG_DEPTH // 2
-    img = rearrange(torch.tensor(phantom.asarray(), dtype=torch.float32).flip(1), "w h d -> h d w")[:, s0:s1, :]
-    img = torch.clamp(img, 0, 1)
-    img = gaussian_blur_3d(img, kernel_size=5, sigma=2.0)
-    
-    return img.float().to(data_device)
+    """Blurred 3D Shepp-Logan (W, D, H) in physical units, as in training (same object on every scanner)."""
+    img = make_shepp_logan_mm(scan, PHANTOM_BOX_MM).float().to(data_device)
+    return blur_mm(img, scan.VOXEL_SIZE, BLUR_SIGMA_MM)
 
 
 def sparse_sinogram(sino_clean, num_lors, seed, device):
@@ -355,14 +354,34 @@ def central(img):
     return img[:, img.shape[1] // 2, :].numpy()
 
 
+def scan_label(scan_name, args):
+    """Name used in figure titles and file names, e.g. SmallPET, MiniPET, MiniPETSlab8."""
+    return f"{scan_name}{args.slab_rings}" if scan_name == "MiniPETSlab" else scan_name
+
+
+def data_key():
+    """Identifies the evaluation data; a cache made with another key is recomputed."""
+    return (CACHE_VERSION, float(PHANTOM_BOX_MM), float(BLUR_SIGMA_MM))
+
+
 # --------------------------------------------------------------------------- #
 # Evaluation for one scanner: every model once, all requested parts
 # --------------------------------------------------------------------------- #
 def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
-    scan = SCANNERS[scan_name](data_device)
+    if scan_name == 'SmallPET':
+        scan = SmallPETScanner(data_device)
+    elif scan_name == 'MiniPET':
+        scan = MiniPETScanner(data_device)
+    elif scan_name == 'MiniPETSlab':
+        scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
+    else:
+        print(f"Incorrect scanner {scan_name} passed. Defaulting to 'SmallPET'")
+        scan = SmallPETScanner(data_device)
+
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
     plane = central_direct_plane(scan)
-    res = {"scanner": scan_name, "plane": plane, "info": {n: (s["kind"], s["epoch"]) for n, s in states.items()}}
+    res = {"scanner": scan_label(scan_name, args), "plane": plane, "data_key": data_key(),
+           "info": {n: (s["kind"], s["epoch"]) for n, s in states.items()}}
     batch = args.batch
 
     # ---------------- inputs (generated once)
@@ -572,8 +591,9 @@ if __name__ == "__main__":
     parser.add_argument("--sparse", action="store_true", help="Shepp-Logan reconstructions (sampled LORs)")
     parser.add_argument("--replot", action="store_true", help="redraw result figures from the cache only")
     # what to evaluate
-    parser.add_argument("--train_scan", default="SmallPET", choices=list(SCANNERS), help="scanner the models were trained on")
-    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPET"], choices=list(SCANNERS),
+    parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
+    parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
+    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPET"], choices=SCANNERS,
                         help="scanner geometries to evaluate on")
     parser.add_argument("--weights", default="final", choices=["final", "best"])
     parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")
@@ -602,9 +622,27 @@ if __name__ == "__main__":
 
     logger.remove(); logger.add(sys.stderr, level="WARNING")      # keep build_model quiet
 
-    train_cls = SCANNERS[args.train_scan]
-    mrd = getattr(train_cls, "MAX_RING_DIFFERENCE")
-    root = f"outputs/LPD/{train_cls.__name__}_mrd{mrd}"
+    if args.force_cpu:
+        device = torch.device("cpu")
+    elif torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
+    data_device = torch.device("cpu") if device.type == "mps" else device
+
+    if args.train_scan == 'SmallPET':
+        train_scan = SmallPETScanner(data_device)
+    elif args.train_scan == 'MiniPET':
+        train_scan = MiniPETScanner(data_device)
+    elif args.train_scan == 'MiniPETSlab':
+        train_scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
+    else:
+        print(f"Incorrect scanner {args.train_scan} passed. Defaulting to 'SmallPET'")   
+        train_scan = SmallPETScanner(data_device)
+
+    root = f"outputs/LPD/{train_scan.tag()}"
     out_dir = os.path.join(root, "analysis")
     os.makedirs(out_dir, exist_ok=True)
 
@@ -634,27 +672,22 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # ---------------- evaluation (or cache)
-    if args.force_cpu:
-        device = torch.device("cpu")
-    elif torch.cuda.is_available():
-        device = torch.device("cuda")
-    elif torch.backends.mps.is_available():
-        device = torch.device("mps")
-    else:
-        device = torch.device("cpu")
-    data_device = torch.device("cpu") if device.type == "mps" else device
-
+    train_label = scan_label(args.train_scan, args)
     states = None
     for scan_name in args.scans:
-        cache_path = os.path.join(out_dir, f"cache_{scan_name}.pkl")
+        label = scan_label(scan_name, args)
+        cache_path = os.path.join(out_dir, f"cache_{label}.pkl")
         cached = {}
         if os.path.exists(cache_path):
             with open(cache_path, "rb") as f:
                 cached = pickle.load(f)
+            if cached.get("data_key") != data_key():
+                print(f"[{label}] cache was made with other data settings: ignoring it")
+                cached = {}
 
         if args.replot:
             if not cached:
-                print(f"[{scan_name}] no cache at {cache_path}, skipped")
+                print(f"[{label}] no cache at {cache_path}, skipped")
                 continue
             res = cached
         else:
@@ -669,13 +702,13 @@ if __name__ == "__main__":
                 pickle.dump(res, f)
 
         if "noise_sweep" in eval_parts:
-            plot_noise_sweep(res, runs, os.path.join(out_dir, f"noise_sweep_{scan_name}.png"), args.train_scan)
-            write_noise_csv(res, os.path.join(out_dir, f"noise_sweep_{scan_name}.csv"))
+            plot_noise_sweep(res, runs, os.path.join(out_dir, f"noise_sweep_{label}.png"), train_label)
+            write_noise_csv(res, os.path.join(out_dir, f"noise_sweep_{label}.csv"))
         for key in res.get("sl_cases", {}):
             if (key == "sl" and "sl" in eval_parts) or (key.startswith("sparse") and "sparse" in eval_parts):
                 name = "sl_recon" if key == "sl" else f"sl_{key}"
-                plot_sl_case(res, key, runs, os.path.join(out_dir, f"{name}_{scan_name}.png"),
-                             args.train_scan, args.mlem_iters)
+                plot_sl_case(res, key, runs, os.path.join(out_dir, f"{name}_{label}.png"),
+                             train_label, args.mlem_iters)
         print_summary(res)
 
     print(f"\nSaved figures to {out_dir}")

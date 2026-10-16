@@ -76,7 +76,7 @@ class Scanner:
 
     def tag(self):
         """Folder / pool name: e.g. SmallPETScanner_mrd2, MiniPETSlabScanner8_mrd0."""
-        name = self.__name__
+        name = type(self).__name__
         if isinstance(self, MiniPETSlabScanner):
             name += str(self.NUM_RINGS)
         return f"{name}_mrd{self.MAX_RING_DIFFERENCE}"
