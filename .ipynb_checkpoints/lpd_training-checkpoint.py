@@ -48,7 +48,7 @@ from models.lpd import LPD, GraphDual
 from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
-from utils.scanners import SmallPETScanner, MiniPETScanner
+from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
 from utils.sino_graph_2 import build_graph, build_hierarchy, check_wrap
 from utils.training_utils import central_direct_plane, central_slice_metrics, EarlyStopper, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
@@ -68,9 +68,9 @@ CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_LR = 2 * LEARNING_RATE
-MAX_GRAD_NORM: float = 1.0
-USE_EARLY_STOPPING: bool = True
+MAX_LR = 5 * LEARNING_RATE
+MAX_GRAD_NORM: float = 5.0
+USE_EARLY_STOPPING: bool = False
 
 # Dataset parameters
 BATCH_SIZE: int = 4
@@ -114,7 +114,7 @@ EXPERIMENTS = {
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
-SCANNERS = ['SmallPET', 'MiniPET']
+SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab']
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, title):
     """Image-domain view: noisy input sinogram, LPD reconstruction, ground truth, error."""
@@ -215,11 +215,10 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
     logger.info(f"Parameters - primal {n(primal_layers):,} | dual {n(dual_layers):,} | total {n(model):,}")
     return model
 
-def train(exp: Experiment, scan, norm_value, device, data_device, train_loader, val_loader, args):
+def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
 
-    scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    output_path = f"outputs/LPD/{scan_tag}/{exp.name}" + ("_pre" if args.pretrained_dual0 else "")
+    output_path = f"outputs/LPD/{scan.tag()}/{exp.name}" + ("_pre" if args.pretrained_dual0 else "")
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
         return
@@ -438,6 +437,7 @@ if __name__ == "__main__":
     parser.add_argument("--only", default=None, choices=list(ALL_EXPERIMENTS),
                         help="run a single experiment by name")
     parser.add_argument("--scan", default='SmallPET', choices=list(SCANNERS))
+    parser.add_argument("--slab_rings", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--smoke", action="store_true", help="one batch forward/backward per experiment, then exit")
@@ -474,6 +474,8 @@ if __name__ == "__main__":
         scan = SmallPETScanner(data_device)
     elif args.scan == 'MiniPET':
         scan = MiniPETScanner(data_device)
+    elif args.scan == 'MiniPETSlab':
+        scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
     else:
         print(f"Incorrect scanner {args.scan} passed. Defaulting to 'SmallPET'")   
         scan = SmallPETScanner(data_device)
@@ -494,12 +496,10 @@ if __name__ == "__main__":
         sys.exit(0 if all(results.values()) else 1)
 
     # Create the datasets
-    scan_tag = f"{type(scan).__name__}_mrd{scan.MAX_RING_DIFFERENCE}"
-    shape = tuple(scan.proj.in_shape)
-    train_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
+    train_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
                                POOL_SIZE, tuple(scan.proj.in_shape), seed=args.seed,
                                voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
-    val_pool = load_or_make_pool(f"data/pool_{scan_tag}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
+    val_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
                                  N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.seed + 1000,
                                  voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
     

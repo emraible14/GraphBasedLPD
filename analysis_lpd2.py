@@ -593,7 +593,7 @@ if __name__ == "__main__":
     # what to evaluate
     parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
     parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
-    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPET"], choices=SCANNERS,
+    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPETSlab", "MiniPET"], choices=SCANNERS,
                         help="scanner geometries to evaluate on")
     parser.add_argument("--weights", default="final", choices=["final", "best"])
     parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")
@@ -607,7 +607,7 @@ if __name__ == "__main__":
     parser.add_argument("--no_sweep_mlem", action="store_true", help="skip the MLEM line in the noise sweep")
     # Shepp-Logan
     parser.add_argument("--sl_noise", type=float, default=0.5, help="Poisson noise level for --sl")
-    parser.add_argument("--num_lors", type=float, nargs="+", default=[1e4, 1e5], help="sampled LORs for --sparse")
+    parser.add_argument("--num_lors", type=float, nargs="+", default=[1e4, 1e5, 2e5], help="sampled LORs for --sparse")
     parser.add_argument("--mlem_iters", type=int, default=30, help="0 disables MLEM")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--force_cpu", action="store_true")

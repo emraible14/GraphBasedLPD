@@ -68,9 +68,9 @@ CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_LR = 2 * LEARNING_RATE
-MAX_GRAD_NORM: float = 1.0
-USE_EARLY_STOPPING: bool = True
+MAX_LR = 5 * LEARNING_RATE
+MAX_GRAD_NORM: float = 5.0
+USE_EARLY_STOPPING: bool = False
 
 # Dataset parameters
 BATCH_SIZE: int = 4
