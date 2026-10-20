@@ -1,0 +1,20 @@
+Window diagnostic: SmallPET (MRD 2), GUNET-local, random init, LPD iteration 0
+R=85 bins (~1.13 mm), V=72 views (2.50 deg/view), target view 18, plane 4
+Radial reach per GLM module (f0 + f1): 4 bins; per GUNet block: 8 bins; GUNet level l joins views 2^l apart
+
+offset   dphi | window width (bins) | reach needed net reach | influence |        coverage | verdict
+ views    deg |    median       max |  (bins, max) (bins,min) |    vs own |    mean     min |
+----------------------------------------------------------------------------------------------------------------
+     1    2.5 |       5.0         7 |            4         0 |  8.55e-01 |    1.00    1.00 | covered
+     2    5.0 |       7.0         9 |            5         0 |  5.47e-01 |    1.00    1.00 | covered
+     4   10.0 |      11.0        15 |            8         0 |  5.66e-02 |    1.00    1.00 | covered
+     8   20.0 |      19.0        27 |           15         0 |  5.24e-04 |    0.97    0.88 | covered
+    16   40.0 |      35.0        50 |           28         0 |  2.28e-06 |    0.67    0.40 | NOT covered -> window K may help
+    18   45.0 |      37.0        55 |           31         0 |  1.28e-06 |    0.56    0.28 | NOT covered -> window K may help
+    36   90.0 |      51.0        76 |          nan       nan |  1.17e-08 |     nan     nan | not reached by network
+
+window width : central 95% interval of the A A^T row, over all bins hitting the image
+reach needed : furthest window edge from the target bin (sampled bins)
+net reach    : nearest edge of the network's 95% receptive-field interval (sampled bins)
+influence    : network gradient mass at this offset / gradient mass at the target view
+coverage     : window mass inside the network's 95% interval ('covered' if mean >= 0.9)

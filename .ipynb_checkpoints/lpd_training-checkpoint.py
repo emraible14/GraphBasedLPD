@@ -69,14 +69,14 @@ CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
 MAX_LR = 5 * LEARNING_RATE
-MAX_GRAD_NORM: float = 5.0
+MAX_GRAD_NORM: float = 1.0
 USE_EARLY_STOPPING: bool = False
 
 # Dataset parameters
 BATCH_SIZE: int = 4
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
-POOL_SIZE = 2000
+POOL_SIZE = 10000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
 BLUR_SIGMA_MM: float = 2.0     # isotropic Gaussian blur (mm); FWHM = 2.355 * sigma
 # Noise and blur parameters
@@ -218,7 +218,7 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
 def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
 
-    output_path = f"outputs/LPD/{scan.tag()}/{exp.name}" + ("_pre" if args.pretrained_dual0 else "")
+    output_path = f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + ("_pre" if args.pretrained_dual0 else "")
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
         return
@@ -439,7 +439,8 @@ if __name__ == "__main__":
     parser.add_argument("--scan", default='SmallPET', choices=list(SCANNERS))
     parser.add_argument("--slab_rings", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=200)
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--data_seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--smoke", action="store_true", help="one batch forward/backward per experiment, then exit")
     parser.add_argument("--smoke_batch", type=int, default=BATCH_SIZE)
     parser.add_argument("--force_cpu", action="store_true")
@@ -496,11 +497,11 @@ if __name__ == "__main__":
         sys.exit(0 if all(results.values()) else 1)
 
     # Create the datasets
-    train_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_train_s{args.seed}.pt",
-                               POOL_SIZE, tuple(scan.proj.in_shape), seed=args.seed,
+    train_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_train_s{args.data_seed}.pt",
+                               POOL_SIZE, tuple(scan.proj.in_shape), seed=args.data_seed,
                                voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
-    val_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_val_s{args.seed}.pt",
-                                 N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.seed + 1000,
+    val_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_val_s{args.data_seed}.pt",
+                                 N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.data_seed + 1000,
                                  voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
     
     train_set = PooledEllipsoids(train_pool, scan.proj, data_device, N_IMGS, noise_interval=NOISE_INTERVAL,

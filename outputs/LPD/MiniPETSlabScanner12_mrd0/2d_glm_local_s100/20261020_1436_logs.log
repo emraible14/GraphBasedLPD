@@ -1,0 +1,15 @@
+2026-10-20 14:36:32 | INFO | Saving logs to outputs/LPD/MiniPETSlabScanner12_mrd0/2d_glm_local_s100/20261020_1436_logs.log...
+2026-10-20 14:36:32 | INFO | Experiment Experiment(name='2d_glm_local', primal='UNet2D', dual='GLM', graph_mode='local', axial='shift', glm_hidden=32) | epochs 200 | images 500 | device cuda
+2026-10-20 14:36:32 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-10-20 14:36:32 | INFO | SinoGraph[local]: 210 views x 12 planes = 2520 nodes, 5040 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+2026-10-20 14:36:32 | INFO | Parameters - primal 6,430,851 | dual 109,987 | total 6,540,838
+2026-10-20 14:38:50 | INFO | Epoch 1/200 - train 1.667e-02 | val 4.106e-03 | PSNR 24.60 | SSIM 0.305 | VRAM0.14 GB
+2026-10-20 14:38:50 | INFO | Shepp-Logan loss: 0.014199
+2026-10-20 14:41:08 | INFO | Epoch 2/200 - train 2.727e-03 | val 1.632e-03 | PSNR 28.69 | SSIM 0.443 | VRAM0.14 GB
+2026-10-20 14:43:26 | INFO | Epoch 3/200 - train 1.252e-03 | val 9.371e-04 | PSNR 31.71 | SSIM 0.654 | VRAM0.14 GB
+2026-10-20 14:45:44 | INFO | Epoch 4/200 - train 9.507e-04 | val 6.750e-04 | PSNR 32.37 | SSIM 0.640 | VRAM0.14 GB
+2026-10-20 14:48:02 | INFO | Epoch 5/200 - train 8.634e-04 | val 6.168e-04 | PSNR 32.13 | SSIM 0.686 | VRAM0.14 GB
+2026-10-20 14:50:19 | INFO | Epoch 6/200 - train 6.781e-04 | val 4.127e-04 | PSNR 34.95 | SSIM 0.767 | VRAM0.14 GB
+2026-10-20 14:50:20 | INFO | Shepp-Logan loss: 0.002041
+2026-10-20 14:52:37 | INFO | Epoch 7/200 - train 5.334e-04 | val 4.305e-04 | PSNR 34.49 | SSIM 0.741 | VRAM0.14 GB
+2026-10-20 14:54:55 | INFO | Epoch 8/200 - train 4.931e-04 | val 3.674e-04 | PSNR 34.79 | SSIM 0.753 | VRAM0.14 GB

@@ -1,0 +1,49 @@
+Window diagnostic: SmallPET (MRD 2), GUNET-local, weights outputs/LPD/SmallPETScanner_mrd2/2d_gunet_local/20261017_0955_final_weights.pt, LPD iteration 0, network gradient from target plane only
+R=85 bins (~1.13 mm), V=72 views (2.50 deg/view), target view 18, plane 4
+Radial reach per GLM module (f0 + f1): 4 bins; per GUNet block: 8 bins; GUNet level l joins views 2^l apart
+
+offset   dphi | window width (bins) | reach needed net reach | influence |        coverage | verdict
+ views    deg |    median       max |  (bins, max) (bins,min) |    vs own |    mean     min |
+----------------------------------------------------------------------------------------------------------------
+     1    2.5 |       5.0         7 |            4         0 |  8.01e-01 |    1.00    1.00 | covered
+     2    5.0 |       7.0         9 |            5         0 |  4.75e-01 |    1.00    1.00 | covered
+     3    7.5 |       9.0        12 |            6         0 |  2.18e-01 |    0.98    0.86 | covered
+     4   10.0 |      11.0        15 |            8         0 |  1.80e-01 |    1.00    0.99 | covered
+     5   12.5 |      13.0        17 |            9         0 |  1.68e-01 |    1.00    1.00 | covered
+     6   15.0 |      15.0        21 |           11         0 |  1.14e-01 |    1.00    0.98 | covered
+     7   17.5 |      17.0        23 |           13         0 |  8.00e-02 |    1.00    0.99 | covered
+     8   20.0 |      19.0        27 |           15         0 |  5.69e-02 |    1.00    0.97 | covered
+     9   22.5 |      21.0        29 |           16         0 |  4.84e-02 |    0.98    0.94 | covered
+    10   25.0 |      24.0        32 |           18         0 |  4.05e-02 |    0.96    0.89 | covered
+    11   27.5 |      25.0        35 |           20         0 |  3.52e-02 |    0.93    0.82 | covered
+    12   30.0 |      27.0        38 |           21         0 |  3.04e-02 |    0.90    0.76 | NOT covered -> window K may help
+    13   32.5 |      29.0        41 |           23         0 |  2.69e-02 |    0.85    0.73 | NOT covered -> window K may help
+    14   35.0 |      31.0        43 |           24         0 |  2.37e-02 |    0.79    0.48 | NOT covered -> window K may help
+    15   37.5 |      33.0        46 |           26         0 |  2.07e-02 |    0.72    0.29 | NOT covered -> window K may help
+    16   40.0 |      35.0        50 |           28         0 |  1.74e-02 |    0.66    0.26 | NOT covered -> window K may help
+    17   42.5 |      36.0        51 |           29         0 |  1.58e-02 |    0.56    0.00 | NOT covered -> window K may help
+    18   45.0 |      37.0        55 |           31         0 |  1.57e-02 |    0.53    0.00 | NOT covered -> window K may help
+    19   47.5 |      38.0        56 |           31         0 |  1.48e-02 |    0.47    0.00 | NOT covered -> window K may help
+    20   50.0 |      40.0        59 |           31         0 |  1.37e-02 |    0.43    0.00 | NOT covered -> window K may help
+    21   52.5 |      42.0        60 |           32         0 |  1.27e-02 |    0.39    0.00 | NOT covered -> window K may help
+    22   55.0 |      43.0        62 |           33         0 |  1.19e-02 |    0.36    0.00 | NOT covered -> window K may help
+    23   57.5 |      43.0        64 |           35         0 |  1.10e-02 |    0.34    0.00 | NOT covered -> window K may help
+    24   60.0 |      44.0        66 |           37         0 |  1.00e-02 |    0.32    0.00 | NOT covered -> window K may help
+    25   62.5 |      44.0        67 |           39         0 |  8.89e-03 |    0.31    0.00 | NOT covered -> window K may help
+    26   65.0 |      46.0        68 |           41         0 |  7.63e-03 |    0.30    0.00 | NOT covered -> window K may help
+    27   67.5 |      47.0        70 |           42         0 |  6.43e-03 |    0.29    0.00 | NOT covered -> window K may help
+    28   70.0 |      48.0        71 |           43         0 |  5.20e-03 |    0.29    0.00 | NOT covered -> window K may help
+    29   72.5 |      49.0        73 |           45         0 |  4.28e-03 |    0.28    0.00 | NOT covered -> window K may help
+    30   75.0 |      49.0        75 |           47         0 |  3.33e-03 |    0.29    0.00 | NOT covered -> window K may help
+    31   77.5 |      50.0        76 |           49         0 |  2.66e-03 |    0.32    0.00 | NOT covered -> window K may help
+    32   80.0 |      50.0        76 |           51         0 |  1.98e-03 |    0.43    0.00 | NOT covered -> window K may help
+    33   82.5 |      50.0        76 |           52         0 |  1.55e-03 |    0.75    0.37 | NOT covered -> window K may help
+    34   85.0 |      50.0        76 |           53         0 |  1.18e-03 |    0.84    0.41 | NOT covered -> window K may help
+    35   87.5 |      51.0        76 |           55         0 |  9.98e-04 |    0.86    0.42 | NOT covered -> window K may help
+    36   90.0 |      51.0        76 |           57         0 |  9.13e-04 |    0.86    0.42 | NOT covered -> window K may help
+
+window width : central 95% interval of the A A^T row, over all bins hitting the image
+reach needed : furthest window edge from the target bin (sampled bins)
+net reach    : nearest edge of the network's 95% receptive-field interval (sampled bins)
+influence    : network gradient mass at this offset / gradient mass at the target view
+coverage     : window mass inside the network's 95% interval ('covered' if mean >= 0.9)
