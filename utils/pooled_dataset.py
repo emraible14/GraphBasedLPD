@@ -36,11 +36,6 @@ POOL_VERSION = 2          # bump when the phantom definition changes, so old poo
 # --------------------------------------------------------------------------- #
 # Pool of clean phantoms
 # --------------------------------------------------------------------------- #
-def _floats(values):
-    """Voxel sizes from a tuple, list, numpy array or (cuda) tensor -> list of floats."""
-    return [float(v) for v in values]
-
-
 def _draw_phantom(job):
     """Worker: one phantom with RandomEllipsoids.generate_3d_ellipsoids (CPU, no projector)."""
     from utils.dataset import RandomEllipsoids
@@ -63,7 +58,7 @@ def load_or_make_pool(path, n, shape, seed, workers=None, voxel_size=None, box_m
     if voxel_size is None:
         raise ValueError("voxel_size is required (e.g. scan.VOXEL_SIZE) for phantoms in mm")
     shape = tuple(int(s) for s in shape)
-    meta = dict(version=POOL_VERSION, seed=int(seed), shape=shape, voxel_size=_floats(voxel_size),
+    meta = dict(version=POOL_VERSION, seed=int(seed), shape=shape, voxel_size=[float(v) for v in voxel_size],
                 box_mm=float(box_mm), n_shapes=n_shapes, axes_scale=axes_scale, negative_scale=negative_scale)
 
     if os.path.exists(path):
@@ -93,13 +88,25 @@ def load_or_make_pool(path, n, shape, seed, workers=None, voxel_size=None, box_m
 # Dataset
 # --------------------------------------------------------------------------- #
 class PooledEllipsoids(Dataset):
-    def __init__(self, pool, projector, device, n_imgs, noise_interval=(0.1, 1.2), blur_sigma_mm=2.0,
+    def __init__(self, 
+                 pool: torch.Tensor, 
+                 projector, device, n_imgs, noise_interval=(0.1, 1.2), blur_sigma_mm=2.0,
                  seed=0, fixed=False, augment=True):
-        self.pool, self.projector, self.device = pool, projector, device
-        self.n_imgs, self.noise_interval, self.blur_sigma_mm = n_imgs, noise_interval, blur_sigma_mm
-        self.seed, self.fixed, self.augment = seed, fixed, augment and not fixed
-        self.voxel_size = _floats(projector.voxel_size)              # (W, D, H) in mm, read once
+        self.seed, self.fixed = seed, fixed
+        self.augment = augment and not fixed    # only augment in training, not validation
+
+        self.device = device
+        self.projector = projector
+        self.pool = pool
+
+        # Image parameters
+        self.n_imgs = n_imgs
+        self.voxel_size = [float(v) for v in projector.voxel_size]       # (W, D, H) in mm
+        self.blur_sigma_mm = blur_sigma_mm
+        self.noise_interval = noise_interval
+
         self.epoch = 0
+        
         if fixed and n_imgs > len(pool):
             raise ValueError(f"fixed dataset needs n_imgs <= pool size ({n_imgs} > {len(pool)})")
         # in-plane rotations are only physically correct for square images with square voxels
@@ -121,20 +128,33 @@ class PooledEllipsoids(Dataset):
         rng = np.random.default_rng(s)
         gen = torch.Generator(device=self.device).manual_seed(s)
 
+        # generate index to select from pool
         j = idx if self.fixed else int(rng.integers(len(self.pool)))
-        img = self.pool[j].to(self.device)                                 # (W, D, H), clean
+        image = self.pool[j].to(self.device)                                 # (W, D, H), clean
 
         if self.augment:
             if self.can_rotate:
-                img = torch.rot90(img, int(rng.integers(4)), dims=(0, 2))  # in-plane rotation
+                image = torch.rot90(image, int(rng.integers(4)), dims=(0, 2))  # in-plane rotation
             if rng.random() < 0.5:
-                img = img.flip(0)                                           # in-plane reflection
+                image = image.flip(0)                                           # in-plane reflection
             if rng.random() < 0.5:
-                img = img.flip(1)                                           # axial reflection
+                image = image.flip(1)                                           # axial reflection
 
-        # same blur (mm), projection and noise as RandomEllipsoids.generate_shapes
-        image_blur = blur_mm(img, self.voxel_size, self.blur_sigma_mm)
+        # Same blur (mm), projection and noise as RandomEllipsoids.generate_shapes
+        # Apply Gaussian blur to the image
+        image_blur = blur_mm(image, self.voxel_size, self.blur_sigma_mm)
+
+        # Project the ellipsoids to generate the sinogram
         sino_blur = self.projector(image_blur)
-        level = rng.uniform(*self.noise_interval)
-        sino_noisy = torch.poisson(torch.clamp_min(sino_blur, 0) / level, generator=gen) * level
+
+        # Add Poisson noise to the sinogram
+        if self.noise_interval[1] > 0:
+            noise_level = rng.uniform(*self.noise_interval)
+            # Clamp the sinogram to be non-negative
+            sino_noisy = torch.clamp_min(sino_blur, 0)
+            # Add Poisson noise
+            sino_noisy = torch.poisson(sino_noisy / noise_level, generator=gen) * noise_level
+        else:
+            sino_noisy = sino_blur
+        
         return sino_noisy, sino_blur, image_blur

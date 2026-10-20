@@ -25,8 +25,6 @@ class RandomEllipsoids(Dataset):
         axes_scale: float = 0.3,
         negative_scale: float | None = 0.5,
         noise_interval: tuple = (0.1, 1.2),
-        kernel_size: int = 5,
-        sigma: float = 2.0,
         seed: int = 0,
         fixed: bool = False,
         phantom_box_mm: float = 80.0,
@@ -45,10 +43,10 @@ class RandomEllipsoids(Dataset):
                 The number of shapes to generate in the image. Defaults to 10.
             noise_interval: tuple, optional
                 The interval for the Poisson noise. Defaults to (0.1, 1.2) (no noise).
-            kernel_size: int, optional
-                The size of the Gaussian blur kernel. Defaults to 5.
-            sigma: float, optional
-                The standard deviation of the Gaussian blur kernel. Defaults to 2.0.
+            phantom_box_mm: int, optional
+                TODO
+            blur_sigma_mm: float, optional
+                TODO
         """
         self.seed, self.fixed = seed, fixed
         self.rng = np.random.default_rng(seed)
@@ -64,23 +62,15 @@ class RandomEllipsoids(Dataset):
         self.blur_sigma_mm = blur_sigma_mm
         self.space = phantom_space(self.voxel_size, projector.in_shape, phantom_box_mm)
         
-        # diag_ceil = int(np.ceil(diag))
-        # self.space = odl.uniform_discr([0]*3, [diag_ceil]*3, [diag_ceil]*3, dtype='float32')
         self.axes_len = self.projector.in_shape
-        
         self.axes_scale = axes_scale
         self.negative_scale = negative_scale
-        
 
         # Shapes parameters
         self.n_shapes = n_shapes
 
         # Noise parameters
         self.noise_interval = noise_interval
-
-        # Guassian blur
-        self.kernel_size = kernel_size
-        self.sigma = sigma
 
     
     def __getitem__(self, idx) -> tuple:
