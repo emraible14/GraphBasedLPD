@@ -28,6 +28,8 @@ Pipeline
 Outputs in outputs/LPD/<train scanner>/analysis/mouse_<file>/
     mouse_data_check.png            file vs resampled sinogram, gaps, centre estimate, MLEM
     mouse_recon_{axial,coronal,sagittal}.png   slices through the activity centre (or --mip)
+    mouse_panels.png                three-view panels of every method, captions (a), (b), ...
+                                    (+ panels/mouse_<name>.png, one per method, for subfigures)
     mouse_scale_sensitivity.png     metrics vs input scale (if several --scale_factors)
     mouse_metrics.csv, mouse_recons.pt (all volumes), cache.pkl (--replot)
 
@@ -37,6 +39,7 @@ Usage (from the project root; put minipet_data.py in utils/)
     python analyze_mouse.py --sino data/sino40min.sino.mnc --slab_rings 16 --scale_factors 0.5 1 2
     python analyze_mouse.py --sino data/sino40min.sino.mnc --slab_rings 16 --img data/mouse.nii --rotate_deg -15
     python analyze_mouse.py --sino data/sino40min.sino.mnc --slab_rings 16 --replot --mip
+    python analyze_mouse.py --sino data/sino40min.sino.mnc --slab_rings 16 --replot --clim 1.5 --panel_idx 70 16 80
 """
 import argparse
 import csv
@@ -259,6 +262,109 @@ def plot_recons(res, runs, view, path, train_label):
     plt.close(fig)
 
 
+# --------------------------------------------------------------------------- #
+# Three-view panels (as in Anton's thesis figures): two slices containing the scanner axis
+# and one transaxial slice, shared grey scale, no axes
+# --------------------------------------------------------------------------- #
+def panel_crop(vol, thresh=0.15, margin=6):
+    """In-plane (W, H) bounding box of the activity: the mean over the scanner axis (which
+    averages the background noise down, unlike a maximum projection) above the background
+    level by thresh x its range."""
+    m = np.asarray(vol, np.float32).mean(axis=1)
+    floor = float(np.percentile(m, 25))                          # background level
+    keep = m - floor > thresh * (float(np.percentile(m, 99.9)) - floor)
+    if not keep.any():
+        return slice(None), slice(None)
+    ws, hs = np.where(keep.any(1))[0], np.where(keep.any(0))[0]
+    return (slice(max(ws[0] - margin, 0), ws[-1] + margin + 1),
+            slice(max(hs[0] - margin, 0), hs[-1] + margin + 1))
+
+
+def three_views(vol, idx, crop, vox):
+    """-> [(image, aspect)] for: W–D slice at H = h, H–D slice at W = w, W–H slice at plane d.
+    idx = (w, d, h); aspect = height / width in mm (each panel keeps its physical shape)."""
+    v = np.asarray(vol, np.float32)
+    w, d, h = idx
+    cw, ch = crop
+    vw, vd, vh = vox
+    a = v[cw, :, h]                   # rows W, cols D
+    b = v[w, :, ch].T                 # rows H, cols D
+    c = v[cw, d, ch]                  # rows W, cols H  (transaxial plane)
+    return [(a, (a.shape[0] * vw) / (a.shape[1] * vd)),
+            (b, (b.shape[0] * vh) / (b.shape[1] * vd)),
+            (c, (c.shape[0] * vw) / (c.shape[1] * vh))]
+
+
+def _draw_three(fig, spec, views, clim, caption=None):
+    """Three panels in `spec` with equal display heights; returns the last image."""
+    ratios = [1 / asp for _, asp in views]
+    rows = 2 if caption else 1
+    sub = spec.subgridspec(rows, 3, width_ratios=ratios, height_ratios=[1, 0.13][:rows], wspace=0.03, hspace=0.02)
+    im = None
+    for k, (img, _) in enumerate(views):
+        ax = fig.add_subplot(sub[0, k])
+        im = ax.imshow(img, cmap="bone", vmin=0, vmax=clim, aspect="auto", interpolation="nearest")
+        ax.set_xticks([]); ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_color("white"); sp.set_linewidth(1.2)
+    if caption:
+        cap = fig.add_subplot(sub[1, :])
+        cap.axis("off")
+        cap.text(0.5, 0.5, caption, ha="center", va="center", fontsize=12, transform=cap.transAxes)
+    return im
+
+
+def panel_items(res, runs):
+    f = res["main_factor"]
+    items = [(f"MLEM ({res['mlem_iters']} it.)", "MLEM", res["volumes"]["MLEM"])]
+    items += [(name, name, res["volumes"][(name, f)]) for name, _, _ in runs if (name, f) in res["volumes"]]
+    return items
+
+
+def plot_panels(res, runs, out_dir, clim, idx=None, crop=True, cols=2, train_label=""):
+    """mouse_panels.png (all methods, captions (a), (b), ...) and panels/<name>.png (one per method)."""
+    vox = res["vox"]
+    idx = tuple(idx) if idx else tuple(res["com"])
+    box = panel_crop(res["volumes"]["MLEM"]) if crop else (slice(None), slice(None))
+    w, d, h = idx
+    if crop and not (box[0].start <= w < box[0].stop and box[1].start <= h < box[1].stop):
+        box = (slice(None), slice(None))                         # chosen slices outside the crop
+    items = panel_items(res, runs)
+    # height of a three-panel strip for a given width (equal display heights)
+    ratios = sum(1 / asp for _, asp in three_views(items[0][2], idx, box, vox))
+    cell_w = 6.4
+    strip_h = cell_w / ratios
+
+    # ---- one figure per method (thesis subfigures)
+    pdir = os.path.join(out_dir, "panels")
+    os.makedirs(pdir, exist_ok=True)
+    for _, key, vol in items:
+        fig = plt.figure(figsize=(cell_w + 0.45, strip_h))
+        gs = GridSpec(1, 2, figure=fig, width_ratios=[cell_w, 0.12], wspace=0.04, left=0, right=0.93, top=1, bottom=0)
+        im = _draw_three(fig, gs[0, 0], three_views(vol, idx, box, vox), clim)
+        fig.colorbar(im, cax=fig.add_subplot(gs[0, 1]))
+        fig.savefig(os.path.join(pdir, f"mouse_{key}.png"), dpi=200, bbox_inches="tight")
+        plt.close(fig)
+
+    # ---- overview grid
+    n = len(items)
+    cols = max(1, min(cols, n))
+    rows = int(np.ceil(n / cols))
+    cap_h = 0.4
+    fig = plt.figure(figsize=(cols * cell_w + 0.9, rows * (strip_h + cap_h) + 0.5))
+    gs = GridSpec(rows, cols + 1, figure=fig, width_ratios=[cell_w] * cols + [0.12],
+                  wspace=0.08, hspace=0.12, left=0.01, right=0.95, top=1 - 0.45 / fig.get_figheight(), bottom=0.01)
+    im = None
+    for i, (label, _, vol) in enumerate(items):
+        r, c = divmod(i, cols)
+        im = _draw_three(fig, gs[r, c], three_views(vol, idx, box, vox), clim, f"({chr(97 + i)}) {label}")
+    fig.colorbar(im, cax=fig.add_subplot(gs[0, cols]))
+    fig.suptitle(f"{res['file']}: slices W–D (H = {h}), H–D (W = {w}) and transaxial W–H (plane {d})"
+                 + (f"; models trained on {train_label}" if train_label else ""), x=0.01, ha="left", fontsize=11)
+    fig.savefig(os.path.join(out_dir, "mouse_panels.png"), dpi=200, bbox_inches="tight", pad_inches=0.15)
+    plt.close(fig)
+
+
 def plot_scale_sensitivity(res, runs, path):
     factors = res["factors"]
     if len(factors) < 2:
@@ -332,6 +438,12 @@ if __name__ == "__main__":
     # display
     parser.add_argument("--mip", action="store_true", help="maximum-intensity projections instead of slices")
     parser.add_argument("--vmax", type=float, default=1.0, help="display max, × MLEM 99.9th percentile")
+    parser.add_argument("--clim", type=float, default=None,
+                        help="grey-scale max of the three-view panels (default: --vmax × MLEM 99.9th pct; Anton used 1.5)")
+    parser.add_argument("--panel_idx", type=int, nargs=3, default=None, metavar=("W", "D", "H"),
+                        help="voxel indices of the three slices (default: activity centre of MLEM)")
+    parser.add_argument("--no_crop", action="store_true", help="show the full in-plane FOV in the panels")
+    parser.add_argument("--panel_cols", type=int, default=2, help="columns of mouse_panels.png")
     parser.add_argument("--replot", action="store_true", help="redraw the figures from the cache")
     parser.add_argument("--force_cpu", action="store_true")
     args = parser.parse_args()
@@ -519,6 +631,8 @@ if __name__ == "__main__":
     plot_data_check(res, os.path.join(out_dir, f"mouse_data_check{suffix}.png"))
     for view in VIEWS:
         plot_recons(res, runs, view, os.path.join(out_dir, f"mouse_recon_{view}{suffix}.png"), train_label)
+    plot_panels(res, runs, out_dir, args.clim if args.clim else res["vmax"], args.panel_idx,
+                not args.no_crop, args.panel_cols, train_label)
     plot_scale_sensitivity(res, runs, os.path.join(out_dir, "mouse_scale_sensitivity.png"))
     write_csv(res, os.path.join(out_dir, "mouse_metrics.csv"))
     print_summary(res)
