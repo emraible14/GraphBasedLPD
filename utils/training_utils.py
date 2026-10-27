@@ -50,48 +50,45 @@ def init_logger(output_path: str):
 
     return file_name
 
-class EarlyStopper:
-    """Class to implement early stopping based on the loss."""
 
-    def __init__(self, patience: int = 10, min_delta: float = 0.0):
-        """Initialise the EarlyStopper.
+def get_vram() -> str:
+    """Get the available VRAM.
 
-        Args:
-            patience (int, optional): The number of epochs to wait before stopping. Defaults to 10.
-            min_delta (float, optional): The minimum change in loss to consider. Defaults to 0.0.
-        """
-        self.patience = patience
-        self.min_delta = min_delta
-        self.counter = 0
-        self.min_loss = float("inf")
+    Returns:
+        str: The used VRAM / the total VRAM
+    """
+    if torch.cuda.is_available():
+        return f"| VRAM: {torch.cuda.memory_allocated() / 1e9:.2f} GB"
+    if torch.backends.mps.is_available():
+        return f"| VRAM: {torch.mps.current_allocated_memory() / 1e9:.2f} GB"
+    return "| VRAM: N/A"
 
-    def early_stop(self, loss: float, model: torch.nn.Module, path: str) -> bool:
-        """Check if the training should be stopped based on the loss.
 
-        Args:
-            loss (float): The loss value to check.
-            model (torch.nn.Module): The model to save if the training should be stopped.
-            path (str): The path to save the model.
-
-        Returns:
-            bool: Whether the training should be stopped.
-        """
-        # If the loss is less than the minimum loss, save the model
-        if loss < self.min_loss:
-            self.min_loss = loss
-            self.counter = 0
-            # Save the model
-            torch.save(model.state_dict(), path)
-
-        # If difference between the loss and the minimum loss is less than the minimum delta, increment the counter
-        elif loss > (self.min_loss + self.min_delta):
-            self.counter += 1
-            if self.counter >= self.patience:
-                return True  # Stop the training
-        return False
+def seed_everything(seed: int, device: torch.device):
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
+    if device.type == "cuda":
+        torch.cuda.manual_seed_all(seed)
+    elif device.type == "mps":
+        torch.mps.manual_seed(seed)
     
+
 def get_shepp_logan_sino(scan: Scanner, device, data_device = None, noise_level: float = 0.5, generator = None, box_mm=80.0, sigma_mm=2.0):
-    img = make_shepp_logan_mm(scan, box_mm).to(data_device)
+    if data_device is None:
+        data_device = device
+
+    # Modified 3D Shepp-Logan in a box_mm cube, sampled on the scanner grid and centre-cropped
+    # to the image (W, D, H). Same orientation as before; assumes square in-plane (W == H).
+    vox = [float(v) for v in scan.VOXEL_SIZE]                     # (W, D, H)
+    W, D, H = scan.IMG_SHAPE
+    L = max([box_mm] + [n * v for n, v in zip((W, D, H), vox)])
+    n = [max(int(round(L / v)), m) for v, m in zip(vox, (W, D, H))]
+    space = odl.uniform_discr([-L / 2] * 3, [L / 2] * 3, (n[0], n[2], n[1]), dtype="float32")  # odl z = axial
+    sl = torch.tensor(odl.phantom.shepp_logan(space, modified=True).asarray(), dtype=torch.float32).flip(1)
+    vol = rearrange(sl, "w h d -> h d w")
+    s = [(a - b) // 2 for a, b in zip(vol.shape, (W, D, H))]
+    img = torch.clamp(vol[s[0]:s[0] + W, s[1]:s[1] + D, s[2]:s[2] + H], 0, 1).to(data_device)
     
     # Apply Gaussian blur to the image
     img_blur = blur_mm(img, scan.VOXEL_SIZE, sigma_mm)
@@ -105,34 +102,8 @@ def get_shepp_logan_sino(scan: Scanner, device, data_device = None, noise_level:
     x_noisy = torch.poisson(x_noisy / noise_level, generator=generator) * noise_level
  
     # FIX: model weights are float32, the phantom is float64
-    return sino.float().to(device), x_noisy.float().to(device), img_blur.float().to(device)
+    return sino.float().to(device), x_noisy.float().to(device), img.float().to(device)
 
-def get_vram() -> str:
-    """Get the available VRAM.
-
-    Returns:
-        str: The used VRAM / the total VRAM
-    """
-    # string = "| VRAM: N/A"
-    # if torch.cuda.is_available():
-    #     free = torch.cuda.mem_get_info()[0] / 1024**3
-    #     total = torch.cuda.mem_get_info()[1] / 1024**3
-    #     string = f"| VRAM: {total - free:.2f}/{total:.2f}GB"
-
-    if torch.cuda.is_available():
-        return f"| VRAM{torch.cuda.memory_allocated() / 1e9:.2f} GB"
-    if torch.backends.mps.is_available():
-        return f"| VRAM: {torch.mps.current_allocated_memory() / 1e9:.2f} GB"
-    return "| VRAM: N/A"
-
-def seed_everything(seed: int, device: torch.device):
-    np.random.seed(seed)
-    random.seed(seed)
-    torch.manual_seed(seed)
-    if device.type == "cuda":
-        torch.cuda.manual_seed_all(seed)
-    elif device.type == "mps":
-        torch.mps.manual_seed(seed)
 
 def central_slice_metrics(pred: torch.Tensor, target: torch.Tensor) -> tuple:
     """PSNR / SSIM on the central axial slice. pred, target: (B, W, D, H), images in [0, 1]."""
@@ -141,11 +112,12 @@ def central_slice_metrics(pred: torch.Tensor, target: torch.Tensor) -> tuple:
     return (peak_signal_noise_ratio(p, t, data_range=1.0).item(),
             structural_similarity_index_measure(p, t, data_range=1.0).item())
  
- 
+
 def central_direct_plane(scan: Scanner) -> int:
     ld = scan.lor_desc
     direct = (torch.as_tensor(ld.start_plane_index) == torch.as_tensor(ld.end_plane_index)).nonzero().flatten()
     return int(direct[len(direct) // 2])
+
 
 def gaussian_blur_3d(img, kernel_size=5, sigma=2.0):
     """Separable Gaussian blur of a (W, D, H) volume along all three axes.
@@ -184,17 +156,3 @@ def phantom_space(voxel_size, img_shape, box_mm=80.0):
     L = max([box_mm] + [n * v for n, v in zip(img_shape, vox)])
     shape = [max(int(round(L / v)), int(n)) for v, n in zip(vox, img_shape)]
     return odl.uniform_discr([-L / 2] * 3, [L / 2] * 3, shape, dtype="float32")
-
-
-def make_shepp_logan_mm(scan, box_mm=80.0):
-    """Modified 3D Shepp-Logan in a box_mm cube, sampled on the scanner grid and centre-cropped
-    to the image (W, D, H). Same orientation as before; assumes square in-plane (W == H)."""
-    vox = [float(v) for v in scan.VOXEL_SIZE]                     # (W, D, H)
-    W, D, H = scan.IMG_SHAPE
-    L = max([box_mm] + [n * v for n, v in zip((W, D, H), vox)])
-    n = [max(int(round(L / v)), m) for v, m in zip(vox, (W, D, H))]
-    space = odl.uniform_discr([-L / 2] * 3, [L / 2] * 3, (n[0], n[2], n[1]), dtype="float32")  # odl z = axial
-    sl = torch.tensor(odl.phantom.shepp_logan(space, modified=True).asarray(), dtype=torch.float32).flip(1)
-    vol = rearrange(sl, "w h d -> h d w")
-    s = [(a - b) // 2 for a, b in zip(vol.shape, (W, D, H))]
-    return torch.clamp(vol[s[0]:s[0] + W, s[1]:s[1] + D, s[2]:s[2] + H], 0, 1)

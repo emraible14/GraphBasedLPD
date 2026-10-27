@@ -39,7 +39,7 @@ from lpd_training import BLUR_SIGMA_MM, NOISE_INTERVAL, PHANTOM_BOX_MM
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import MiniPETScanner, SmallPETScanner
-from utils.training_utils import blur_mm, make_shepp_logan_mm
+from utils.training_utils import blur_mm, get_shepp_logan_sino
 
 RESULTS = []
 
@@ -136,8 +136,8 @@ if __name__ == "__main__":
     print("\n3. Same Shepp-Logan on both scanners")
     sls = {}
     for name, scan in scans.items():
-        sl = make_shepp_logan_mm(scan, PHANTOM_BOX_MM).to(device)
-        sls[name] = blur_mm(sl, scan.VOXEL_SIZE, BLUR_SIGMA_MM)
+        sl_sino, _, _ = get_shepp_logan_sino(scan, device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
+        sls[name] = sl_sino
     lo, hi = central(sls["SmallPET"]), central(sls["MiniPET"])
     hi_lo = to_grid(hi, lo.shape)
     r = corr(lo, hi_lo)

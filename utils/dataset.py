@@ -1,18 +1,12 @@
 import numpy as np
 import torch
 import odl
-from models.torch_projection_layer import TorchProjectionLayer 
 from parallelproj import RegularPolygonPETProjector
-from typing import Literal
 
-from torchvision import transforms
 from torch.utils.data import Dataset	
-from torchvision.transforms import functional as F
-from torch_geometric.data import Dataset as GraphDataset, Data
 
-from utils.training_utils import gaussian_blur_3d, phantom_space, blur_mm
+from utils.training_utils import phantom_space, blur_mm
 
-import os
 
 class RandomEllipsoids(Dataset):
     def __init__(
@@ -159,4 +153,4 @@ class RandomEllipsoids(Dataset):
         else:
             sino_noisy = sino_blur
 
-        return (sino_noisy, sino_blur, image_blur)
+        return (sino_noisy, sino_blur, image)

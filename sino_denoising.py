@@ -30,7 +30,6 @@ from dataclasses import dataclass
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 import argparse
 from tqdm import tqdm
-import numpy as np, random
  
  
 from loguru import logger

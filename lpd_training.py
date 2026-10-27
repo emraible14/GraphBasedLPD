@@ -47,7 +47,7 @@ from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
 from utils.sino_graph import build_graph, build_hierarchy, check_wrap
-from utils.training_utils import central_direct_plane, central_slice_metrics, EarlyStopper, get_shepp_logan_sino, get_vram, init_logger, seed_everything
+from utils.training_utils import central_direct_plane, central_slice_metrics, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
 # --------------------------------------------------------------------------- #
 # Configuration
@@ -67,7 +67,6 @@ WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
 MAX_LR = 5 * LEARNING_RATE
 MAX_GRAD_NORM: float = 1.0
-USE_EARLY_STOPPING: bool = False
 
 # Dataset parameters
 BATCH_SIZE: int = 4
@@ -249,13 +248,12 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
 
     loss_fn = nn.MSELoss()
-    early_stopper = EarlyStopper(patience=20)
 
     # float16 autocast + GradScaler only on CUDA; plain float32 on CPU
     use_amp = device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
 
-    _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device)
+    _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
     sino_plane = central_direct_plane(scan)
 
     @torch.no_grad()
@@ -349,11 +347,6 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
         if epoch % 5 == 0 or epoch == args.epochs - 1:
             history["sl_loss"].append((epoch, shepp_logan(epoch)))
-            
-        if USE_EARLY_STOPPING and epoch > 100:
-            if early_stopper.early_stop(running_loss, model, f"{output_path}/{file_name}_final_weights.pt"):
-                print("Early stopping activated!")
-                break
 
         tmp = ckpt_path + ".tmp"
         torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),

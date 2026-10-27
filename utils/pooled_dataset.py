@@ -157,4 +157,4 @@ class PooledEllipsoids(Dataset):
         else:
             sino_noisy = sino_blur
         
-        return sino_noisy, sino_blur, image_blur
+        return sino_noisy, sino_blur, image
