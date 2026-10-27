@@ -19,7 +19,6 @@ import gc
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import pickle
-import random
 import sys
 import time
 import traceback
@@ -36,8 +35,6 @@ import torch.nn as nn
 from loguru import logger
 from torch.nn.utils import clip_grad_norm_
 from torch.utils.data import DataLoader
-from torchmetrics.functional.image import (peak_signal_noise_ratio,
-                                           structural_similarity_index_measure)
 from tqdm import tqdm
  
 sys.path.append(os.getcwd())
@@ -49,7 +46,7 @@ from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
-from utils.sino_graph_2 import build_graph, build_hierarchy, check_wrap
+from utils.sino_graph import build_graph, build_hierarchy, check_wrap
 from utils.training_utils import central_direct_plane, central_slice_metrics, EarlyStopper, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
 # --------------------------------------------------------------------------- #
@@ -68,7 +65,7 @@ CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_LR = 5 * LEARNING_RATE
+MAX_LR = 2 * LEARNING_RATE
 MAX_GRAD_NORM: float = 1.0
 USE_EARLY_STOPPING: bool = False
 
@@ -256,7 +253,8 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
     # float16 autocast + GradScaler only on CUDA; plain float32 on CPU
     use_amp = device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
+    # scaler only needed on float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device)
     sino_plane = central_direct_plane(scan)

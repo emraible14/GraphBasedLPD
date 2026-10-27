@@ -1,0 +1,7 @@
+2026-10-27 15:41:44 | INFO | Saving logs to outputs/LPD/MiniPETSlabScanner12_mrd0/2d_glm64_local_s500/20261027_1541_logs.log...
+2026-10-27 15:41:44 | INFO | Experiment Experiment(name='2d_glm64_local', primal='UNet2D', dual='GLM', graph_mode='local', axial='shift', glm_hidden=64) | epochs 200 | images 500 | device cuda
+2026-10-27 15:41:44 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-10-27 15:41:45 | INFO | SinoGraph[local]: 210 views x 12 planes = 2520 nodes, 5040 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+2026-10-27 15:41:45 | INFO | Parameters - primal 6,430,851 | dual 435,011 | total 6,865,862
+2026-10-27 16:15:37 | INFO | Epoch 1/200 - train 1.485e-02 | val 2.272e-03 | PSNR 26.93 | SSIM 0.397 | VRAM0.16 GB
+2026-10-27 16:15:37 | INFO | Shepp-Logan loss: 0.006697
