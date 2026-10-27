@@ -1,5 +1,6 @@
+
 """
-Sinogram graphs for GLMNetwork, built from a Scanner.
+Sinogram graphs for GLMNetwork / GUNet, built from a Scanner.
  
 Nodes are (view, plane) pairs, flattened view-major to match GLMNetwork.forward:
  
@@ -33,10 +34,26 @@ Axial neighbours (`axial`)
 Axial edge weight: exp(-dz^2 / (2 sigma^2)), dz = distance between plane
 centres in mm, sigma = axial_sigma (default: one ring pitch). With the default,
 interleave edges get ~0.88 and shift edges ~0.61.
+ 
+Hierarchy (for GUNet)
+---------------------
+build_hierarchy(scan, levels, ...) returns one graph per level plus the
+node assignment between levels:
+  views   always pooled in neighbouring pairs (2k, 2k+1) -> k (angular mashing);
+          an odd view count leaves the last view as a single-view cluster.
+          Coarse view angle = mean of its members.
+  planes  pool_planes=False: unchanged at every level.
+          pool_planes=True: michelogram-style mashing. First level with oblique
+          planes: group ring pairs by a + b (same axial centre, like SSRB / span
+          mashing). Otherwise (and at later levels): pair neighbouring planes in z,
+          single-plane cluster if the count is odd. Coarse planes contain both
+          (a, b) and (b, a), so they are their own wrap partner, and coarse axial
+          edges join neighbouring planes in z with the same Gaussian weight.
+The radial axis is never pooled, so flip_shift is the same at every level.
 """
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace 
  
 import torch
  
@@ -56,21 +73,33 @@ class SinoGraph:
     mode: str
     flip_shift: int = 0        # radial shift applied after the flip on wrap edges
  
+    @property
+    def num_nodes(self) -> int:
+        return self.num_views * self.num_planes
+ 
     def as_kwargs(self) -> dict:
         """model(x, **graph.as_kwargs())"""
         return dict(edge_index=self.edge_index, edge_weight=self.edge_weight,
                     edge_flip=self.edge_flip, flip_shift=self.flip_shift)
  
     def summary(self) -> str:
-        n = self.num_views * self.num_planes
-        deg = torch.bincount(self.edge_index[1], minlength=n)
+        deg = torch.bincount(self.edge_index[1], minlength=self.num_nodes)
         w = self.edge_weight
+        wr = f"{float(w.min()):.3f}-{float(w.max()):.3f}" if w.numel() else "n/a"
         return (f"SinoGraph[{self.mode}]: {self.num_views} views x {self.num_planes} planes "
-                f"= {n} nodes, {self.edge_index.size(1)} edges "
-                f"({int(self.edge_flip.sum())} wrap, flip_shift={self.flip_shift}), in-degree {int(deg.min())}-{int(deg.max())}, "
-                f"weights {float(w.min()):.3f}-{float(w.max()):.3f}")
+                f"= {self.num_nodes} nodes, {self.edge_index.size(1)} edges "
+                f"({int(self.edge_flip.sum())} wrap, flip_shift={self.flip_shift}), "
+                f"in-degree {int(deg.min())}-{int(deg.max())}, weights {wr}")
+    
+    def to(self, device) -> "SinoGraph":
+        return replace(self, edge_index=self.edge_index.to(device),
+                       edge_weight=self.edge_weight.to(device),
+                       edge_flip=self.edge_flip.to(device))
  
  
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
 def _swapped_planes(start: torch.Tensor, end: torch.Tensor) -> torch.Tensor:
     """q[p] = index of the plane with rings (end[p], start[p])."""
     lookup = {(int(a), int(b)): p for p, (a, b) in enumerate(zip(start, end))}
@@ -80,24 +109,36 @@ def _swapped_planes(start: torch.Tensor, end: torch.Tensor) -> torch.Tensor:
         raise ValueError(f"no ring-swapped partner for plane with rings {err.args[0][::-1]}") from None
  
  
-def build_graph(scan: Scanner, mode: str = "local", axial: str = "shift",
-                axial_sigma: float = None, flip_shift: int = None) -> SinoGraph:
-    """mode: "local" | "axial" | "plane";  axial: "shift" | "interleave" | "both"
-    axial_sigma: width (mm) of the axial weight; None = one ring pitch,
-                 math.inf = all axial weights 1.
-    flip_shift:  radial shift for wrap edges; None = measure it from the
-                 scanner's LOR geometry (wrap_shift). Unused in "plane" mode."""
-    if mode not in MODES:
-        raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
-    if axial not in AXIAL:
-        raise ValueError(f"axial must be one of {AXIAL}, got {axial!r}")
+def _gauss(dz: torch.Tensor, sigma: float) -> torch.Tensor:
+    return torch.exp(-0.5 * (dz / sigma) ** 2)
  
-    ld = scan.lor_desc
-    V, P = int(ld.num_views), int(ld.num_planes)
-    start = torch.as_tensor(ld.start_plane_index).cpu().long()
-    end = torch.as_tensor(ld.end_plane_index).cpu().long()
+ 
+def _ring_pair_axial(start, end, zc, axial: str, sigma: float):
+    """Axial plane pairs (one direction) between ring-pair planes, with weights."""
+    ds = start[None, :] - start[:, None]                 # ds[i, j] = start[j] - start[i]
+    de = end[None, :] - end[:, None]
+    shift = (ds == de) & (ds == 1)                                  # (a, b) -> (a+1, b+1)
+    interleave = (ds.abs() <= 1) & (de.abs() <= 1) & (ds + de == 1)  # (a, b) -> (a+1, b) / (a, b+1)
+    mask = {"shift": shift, "interleave": interleave, "both": shift | interleave}[axial]
+    p1, p2 = torch.nonzero(mask, as_tuple=True)
+    if p1.numel() == 0:
+        raise ValueError(f"axial={axial!r} gives no plane pairs for this scanner "
+                         "('interleave' needs max_ring_difference >= 1)")
+    return p1, p2, _gauss(zc[p1] - zc[p2], sigma)
+ 
+ 
+def _chain_axial(zc: torch.Tensor, sigma: float):
+    """Axial pairs (one direction) between neighbouring planes in z (coarse levels)."""
+    order = torch.argsort(zc)
+    p1, p2 = order[:-1], order[1:]
+    return p1, p2, _gauss(zc[p2] - zc[p1], sigma)
+ 
+ 
+def _make_graph(angles, q, axial_edges, mode, flip_shift, dev, label) -> SinoGraph:
+    """Build a SinoGraph from view angles (V,), wrap partners q (P,) and
+    axial pairs (p1, p2, w) or None."""
+    V, P = angles.numel(), q.numel()
     p = torch.arange(P)
- 
     src, dst, weight, flip = [], [], [], []
  
     def add(a, b, w, f):
@@ -107,46 +148,189 @@ def build_graph(scan: Scanner, mode: str = "local", axial: str = "shift",
         weight.append(torch.cat([w, w]))
         flip.append(torch.full((2 * a.numel(),), f))
  
-    # ---- angular edges within each plane (+ wrap to the ring-swapped plane) ----
+    # ---- angular edges within each plane (+ wrap to the partner plane) --------
     if mode in ("local", "axial"):
-        w_view = math.cos(math.pi / V)                       # eq. (5), uniform views over [0, pi)
         v = torch.arange(V - 1)[:, None]
-        add((v * P + p).ravel(), ((v + 1) * P + p).ravel(), w_view, False)
-        add((V - 1) * P + p, _swapped_planes(start, end), w_view, True)   # wrap: view 0 of plane q[p]
-        if flip_shift is None:
-            flip_shift = wrap_shift(scan)
+        w_view = torch.cos(angles[1:] - angles[:-1])          # eq. (5), cos(delta phi)
+        add((v * P + p).ravel(), ((v + 1) * P + p).ravel(),
+            w_view[:, None].expand(V - 1, P).ravel(), False)
+        w_wrap = math.cos(float(angles[0] + math.pi - angles[-1]))
+        add((V - 1) * P + p, q, w_wrap, True)                 # wrap: view 0 of plane q[p]
  
     # ---- axial edges: same view, neighbouring planes -------------------------
-    if mode in ("axial", "plane"):
-        ds = start[None, :] - start[:, None]                 # ds[i, j] = start[j] - start[i]
-        de = end[None, :] - end[:, None]
-        shift = (ds == de) & (ds == 1)                                  # (a, b) -> (a+1, b+1)
-        interleave = (ds.abs() <= 1) & (de.abs() <= 1) & (ds + de == 1)  # (a, b) -> (a+1, b) / (a, b+1)
-        mask = {"shift": shift, "interleave": interleave, "both": shift | interleave}[axial]
-        p1, p2 = torch.nonzero(mask, as_tuple=True)          # one direction; add() mirrors it
-        if p1.numel() == 0:
-            raise ValueError(f"axial={axial!r} gives no plane pairs for this scanner "
-                             "('interleave' needs max_ring_difference >= 1)")
- 
-        z = torch.as_tensor(scan.scanner.ring_positions).cpu().double()
-        zc = 0.5 * (z[start] + z[end])                       # axial centre of each plane (mm)
-        sigma = axial_sigma if axial_sigma is not None else float(z.sort().values.diff().median())
-        w_pair = torch.exp(-0.5 * ((zc[p1] - zc[p2]) / sigma) ** 2)
- 
+    if mode in ("axial", "plane") and axial_edges is not None and axial_edges[0].numel():
+        p1, p2, w_pair = axial_edges
         v = torch.arange(V)[:, None]
         add((v * P + p1).ravel(), (v * P + p2).ravel(),
-            w_pair.expand(V, -1).ravel(), False)             # same weights for every view
+            w_pair.expand(V, -1).ravel(), False)              # same weights for every view
  
-    dev = scan.scanner.dev
+    if src:
+        edge_index = torch.stack([torch.cat(src), torch.cat(dst)])
+        edge_weight, edge_flip = torch.cat(weight), torch.cat(flip)
+    else:                                                     # e.g. a single coarse plane in "plane" mode
+        edge_index = torch.zeros((2, 0), dtype=torch.long)
+        edge_weight, edge_flip = torch.zeros(0), torch.zeros(0, dtype=torch.bool)
     return SinoGraph(
-        edge_index=torch.stack([torch.cat(src), torch.cat(dst)]).to(dev),
-        edge_weight=torch.cat(weight).float().to(dev),
-        edge_flip=torch.cat(flip).bool().to(dev),
-        num_views=V, num_planes=P, mode=mode if mode == "local" else f"{mode}/{axial}",
-        flip_shift=int(flip_shift or 0),
+        edge_index=edge_index.long().to(dev),
+        edge_weight=edge_weight.float().to(dev),
+        edge_flip=edge_flip.bool().to(dev),
+        num_views=V, num_planes=P, mode=label,
+        flip_shift=int(flip_shift) if mode != "plane" else 0,
     )
  
  
+def _scan_geometry(scan: Scanner, axial_sigma):
+    ld = scan.lor_desc
+    V, P = int(ld.num_views), int(ld.num_planes)
+    start = torch.as_tensor(ld.start_plane_index).cpu().long()
+    end = torch.as_tensor(ld.end_plane_index).cpu().long()
+    z = torch.as_tensor(scan.scanner.ring_positions).cpu().double()
+    zc = 0.5 * (z[start] + z[end])                           # axial centre of each plane (mm)
+    sigma = axial_sigma if axial_sigma is not None else float(z.sort().values.diff().median())
+    angles = torch.arange(V, dtype=torch.float64) * math.pi / V   # uniform views over [0, pi)
+    return V, P, start, end, zc, sigma, angles
+ 
+ 
+def _check_args(mode, axial):
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
+    if axial not in AXIAL:
+        raise ValueError(f"axial must be one of {AXIAL}, got {axial!r}")
+ 
+ 
+def _label(mode, axial):
+    return mode if mode == "local" else f"{mode}/{axial}"
+ 
+ 
+# --------------------------------------------------------------------------- #
+# Single-level graph (GLMNetwork)
+# --------------------------------------------------------------------------- #
+def build_graph(scan: Scanner, mode: str = "local", axial: str = "shift",
+                axial_sigma: float = None, flip_shift: int = None) -> SinoGraph:
+    """mode: "local" | "axial" | "plane";  axial: "shift" | "interleave" | "both"
+    axial_sigma: width (mm) of the axial weight; None = one ring pitch,
+                 math.inf = all axial weights 1.
+    flip_shift:  radial shift for wrap edges; None = measure it from the
+                 scanner's LOR geometry (wrap_shift). Unused in "plane" mode."""
+    _check_args(mode, axial)
+    V, P, start, end, zc, sigma, angles = _scan_geometry(scan, axial_sigma)
+ 
+    q = _swapped_planes(start, end) if mode != "plane" else torch.arange(P)
+    axial_edges = (_ring_pair_axial(start, end, zc, axial, sigma)
+                   if mode in ("axial", "plane") else None)
+    if mode != "plane" and flip_shift is None:
+        flip_shift = wrap_shift(scan)
+    return _make_graph(angles, q, axial_edges, mode, flip_shift or 0,
+                       scan.scanner.dev, _label(mode, axial))
+ 
+ 
+# --------------------------------------------------------------------------- #
+# Multi-level hierarchy (GUNet)
+# --------------------------------------------------------------------------- #
+@dataclass
+class SinoHierarchy:
+    graphs: list        # graphs[l]: SinoGraph at level l (0 = full resolution), l = 0..levels
+    assign: list        # assign[l]: (N_l,) long, node at level l -> node at level l+1
+    counts: list        # counts[l]: (N_{l+1},) float, number of level-l nodes in each cluster
+    pool_planes: bool
+ 
+    @property
+    def levels(self) -> int:
+        return len(self.assign)
+ 
+    def summary(self) -> str:
+        lines = [f"SinoHierarchy: {self.levels} pooling levels, "
+                 f"{'views + planes' if self.pool_planes else 'views only'}"]
+        for l, g in enumerate(self.graphs):
+            lines.append(f"  L{l}: {g.summary()}")
+        return "\n".join(lines)
+    
+    def to(self, device) -> "SinoHierarchy":
+        return SinoHierarchy([g.to(device) for g in self.graphs],
+                             [a.to(device) for a in self.assign],
+                             [c.to(device) for c in self.counts],
+                             self.pool_planes)
+ 
+ 
+def _pool_views(angles: torch.Tensor):
+    """Pair neighbouring views (2k, 2k+1) -> k
+    e.g. views 0,1 -> 0; 2,3 -> 1; ... the last view is alone if V is odd.
+    """
+    vc = torch.arange(angles.numel()) // 2
+    n = int(vc.max()) + 1
+    angles_c = torch.zeros(n, dtype=angles.dtype).index_add_(0, vc, angles)
+    angles_c /= torch.bincount(vc, minlength=n).to(angles.dtype)
+    return vc, angles_c
+ 
+ 
+def _pool_planes(zc: torch.Tensor, rings):
+    """Michelogram-style plane pooling. rings = (start, end) at level 0, else None.
+    If there are oblique planes (MRD > 0), perform michelogram-like mashing
+    """
+    if rings is not None and bool((rings[0] != rings[1]).any()):
+        # oblique planes present, group by (a + b) - will be true for all planes sharing same center
+        # e.g. with a MRD=2, (1,1) merged with (0,2) and (2,0), (1,2) merged with (2,1)
+        _, pc = torch.unique(rings[0] + rings[1], sorted=True, return_inverse=True)   # same a + b
+    else:
+        # no oblique planes, sort by z and pair neighbors. If odd, last plane forms it's own cluster
+        order = torch.argsort(zc)
+        rank = torch.empty_like(order)
+        rank[order] = torch.arange(order.numel())
+        pc = rank // 2                                                              # pair in z
+    n = int(pc.max()) + 1
+    zc_c = torch.zeros(n, dtype=zc.dtype).index_add_(0, pc, zc)
+    zc_c /= torch.bincount(pc, minlength=n).to(zc.dtype)
+    return pc, zc_c
+ 
+ 
+def build_hierarchy(scan: Scanner, levels: int = 2, mode: str = "local", axial: str = "shift",
+                    pool_planes: bool = False, axial_sigma: float = None,
+                    flip_shift: int = None) -> SinoHierarchy:
+    """Graphs for levels 0..levels plus the pooling assignments between them.
+ 
+    mode / axial / axial_sigma / flip_shift: as in build_graph (applied at every
+    level; with pool_planes=True, coarse axial edges join neighbouring planes in z).
+    pool_planes: False = pool views only; True = pool views and planes.
+    """
+    _check_args(mode, axial)
+    if levels < 1:
+        raise ValueError("levels must be >= 1")
+    dev = scan.scanner.dev
+    g0 = build_graph(scan, mode, axial, axial_sigma, flip_shift)
+    V, P, start, end, zc, sigma, angles = _scan_geometry(scan, axial_sigma)
+ 
+    # get the ring-swapped parter of each plane
+    q = _swapped_planes(start, end) if mode != "plane" else torch.arange(P)
+    rings = (start, end)
+    axial_edges = (_ring_pair_axial(start, end, zc, axial, sigma)
+                   if mode in ("axial", "plane") else None)
+ 
+    graphs, assign, counts = [g0], [], []
+    for l in range(1, levels + 1):
+        vc, angles = _pool_views(angles)
+        if pool_planes:
+            pc, zc = _pool_planes(zc, rings)
+            rings = None
+            q = torch.arange(zc.numel())                      # coarse planes are their own wrap partner
+            axial_edges = _chain_axial(zc, sigma) if mode in ("axial", "plane") else None
+        else:
+            pc = torch.arange(P)
+        Vc, Pc = angles.numel(), zc.numel()
+        if Vc < 3:
+            raise ValueError(f"level {l} would have only {Vc} views; use fewer levels")
+ 
+        a = (vc[:, None] * Pc + pc[None, :]).ravel()          # node (v, p) -> (vc[v], pc[p])
+        assign.append(a.to(dev))
+        counts.append(torch.bincount(a, minlength=Vc * Pc).float().to(dev))
+        graphs.append(_make_graph(angles, q, axial_edges, mode, g0.flip_shift, dev,
+                                  f"{_label(mode, axial)}@L{l}"))
+        P = Pc
+    return SinoHierarchy(graphs, assign, counts, pool_planes)
+ 
+ 
+# --------------------------------------------------------------------------- #
+# Wrap-edge checks
+# --------------------------------------------------------------------------- #
 def check_wrap(scan: Scanner, max_shift: int = 4) -> dict:
     """Check the wrap edge against the real LOR geometry.
  

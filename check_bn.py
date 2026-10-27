@@ -45,7 +45,7 @@ sys.path.append(os.getcwd())
 
 from lpd_training import (ALL_EXPERIMENTS, BATCH_SIZE, BLUR_KERNEL, N_IMGS_VAL, NOISE_INTERVAL,
                           SIGMA, build_model)
-from analysis_lpd2 import SCANNERS, _newest, find_runs, parse_logs
+from analysis_lpd import SCANNERS, _newest, find_runs, parse_logs
 from utils.dataset import RandomEllipsoids
 
 

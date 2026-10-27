@@ -19,7 +19,6 @@ import gc
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import pickle
-import random
 import sys
 import time
 import traceback
@@ -36,8 +35,6 @@ import torch.nn as nn
 from loguru import logger
 from torch.nn.utils import clip_grad_norm_
 from torch.utils.data import DataLoader
-from torchmetrics.functional.image import (peak_signal_noise_ratio,
-                                           structural_similarity_index_measure)
 from tqdm import tqdm
  
 sys.path.append(os.getcwd())
@@ -49,7 +46,7 @@ from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
-from utils.sino_graph_2 import build_graph, build_hierarchy, check_wrap
+from utils.sino_graph import build_graph, build_hierarchy, check_wrap
 from utils.training_utils import central_direct_plane, central_slice_metrics, EarlyStopper, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
 # --------------------------------------------------------------------------- #

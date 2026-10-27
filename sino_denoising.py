@@ -39,7 +39,7 @@ sys.path.append(os.getcwd())
  
 import matplotlib.pyplot as plt
 from utils.scanners import Scanner, MiniPETScanner, SmallPETScanner, MiniPETSlabScanner
-from utils.sino_graph_2 import build_graph, check_wrap, build_hierarchy
+from utils.sino_graph import build_graph, check_wrap, build_hierarchy
 from utils.training_utils import init_logger, get_shepp_logan_sino, get_vram, seed_everything
 from models.glm import GLMNetwork
 from models.gunet import GUNet

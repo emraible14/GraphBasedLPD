@@ -123,7 +123,7 @@ def evaluate(root: Path, noise_levels, seed: int, force_cpu: bool):
     import torch
     sys.path.append(os.getcwd())
     import utils.scanners as scanners
-    from utils.sino_graph import build_graph
+    from old_code.sino_graph import build_graph
     from utils.training_utils import get_shepp_logan_sino
     from models.glm import GLMNetwork
  

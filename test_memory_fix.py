@@ -1,7 +1,7 @@
 import torch
 from models.glm import GraphAggregate, _shift_bins
 from utils.scanners import SmallPETScanner
-from utils.sino_graph_2 import build_graph
+from utils.sino_graph import build_graph
 
 
 class OldAggregate(GraphAggregate):

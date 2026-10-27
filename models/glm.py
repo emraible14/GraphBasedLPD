@@ -12,10 +12,6 @@ def _shift_bins(x: torch.Tensor, k: int) -> torch.Tensor:
         return F.pad(x[..., :k], (-k, 0))
     return x
  
- 
-# --------------------------------------------------------------------------- #
-# Message passing (the ⊕ in eq. 18) -- PyG MessagePassing + gcn_norm
-# --------------------------------------------------------------------------- #
 class GraphAggregate(MessagePassing):
     """Parameter-free GCN propagation, D^-1/2 (A + I) D^-1/2 (eq. 14),
     over the node axis of x (B, N, C, R).
@@ -39,72 +35,80 @@ class GraphAggregate(MessagePassing):
     def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
         super().__init__(aggr="add", node_dim=1)
         self.add_self_loops = add_self_loops
+
+        # Stores normalized graph after first call 
         self.cached = cached
         self._cache = None
+
         self.use_sparse = use_sparse
  
-    def _normalise(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
+    def _normalize(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
         dev = edge_index.device
         E = edge_index.size(1)
+        
+        # Define weights, 1's if no weights passed
         w = (torch.ones(E, device=dev, dtype=dtype) if edge_weight is None
              else edge_weight.to(device=dev, dtype=dtype))
+        
+        # Edge wrap flags, 1 if edge message must be mirrored and shifted
         flip = (torch.zeros(E, dtype=torch.bool, device=dev) if edge_flip is None
                 else edge_flip.to(dev))
+        
+        # Add self-loops, must be done manually to keep flip aligned
         if self.add_self_loops:
+            # Self-loops always have weight 1 and never need to be flipped
             loop = torch.arange(num_nodes, device=dev)
             edge_index = torch.cat([edge_index, torch.stack([loop, loop])], dim=1)
             w = torch.cat([w, torch.ones(num_nodes, device=dev, dtype=dtype)])
             flip = torch.cat([flip, torch.zeros(num_nodes, dtype=torch.bool, device=dev)])
+
+        # Symmetric normalization of weights
         edge_index, w = gcn_norm(edge_index, w, num_nodes=num_nodes,
                                  add_self_loops=False, flow=self.flow, dtype=dtype)
         return edge_index, w, flip
- 
-    def _prepare(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
-        """Normalise, then redirect the wrap edges to source rows N, N+1, ... N+K-1."""
-        edge_index, w, flip = self._normalise(edge_index, edge_weight, edge_flip, num_nodes, dtype)
-        if not bool(flip.any()):
-            return edge_index, w, None
-        k = flip.nonzero().squeeze(1)
-        src, dst = edge_index
-        wrap_src = src[k]                                    # original source node of each wrap edge
-        src = src.clone()
-        src[k] = num_nodes + torch.arange(k.numel(), device=src.device)
-        return torch.stack([src, dst]), w, wrap_src
 
-    # def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
-    #     if self.cached and self._cache is not None:
-    #         edge_index, w, wrap_src = self._cache
-    #     else:
-    #         edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
-    #                                                 x.size(1), x.dtype)
-    #         if self.cached:
-    #             self._cache = (edge_index, w, wrap_src)
-
-    #     if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
-    #         return self.propagate(edge_index, x=x, edge_weight=w)
-
-    #     x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
-    #     x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
-    #     return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+        # x has shape (B, N, C, R)
+        # edge_index has shape [2, E]
+
         if self.cached and self._cache is not None:
+            # Use cached edge_index and weights when graph is unchanging
             edge_index, w, wrap_src = self._cache
         else:
-            edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
-                                                    x.size(1), x.dtype)
+            # Normalize 
+            edge_index, w, flip = self._normalize(edge_index, edge_weight, edge_flip, num_nodes=x.size(1), dtype=x.dtype)
+
+            if not bool(flip.any()):
+                # No wrap edges (e.g. plane mode)
+                wrap_src = None
+            else:
+                k = flip.nonzero().squeeze(1)                                       # indices of wrap edges
+                src, dst = edge_index
+                wrap_src = src[k]                                                   # original source node of each wrap edge
+                src = src.clone()                                                   # make independent copy 
+                src[k] = x.size(1) + torch.arange(k.numel(), device=src.device)     # redirect wrap edge srcs to virtual node N...N+K-1
+                edge_index = torch.stack([src, dst])
+
             if self.cached:
                 self._cache = (edge_index, w, wrap_src)
 
         x_src = x
         if wrap_src is not None:
-            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))
-            x_src = torch.cat([x, x_wrap], dim=1)                          # (B, N+K, C, R)
+            # Create virtual nodes with flipped data and concat with x
+            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))     # (B, K, C, R)
+            x_src = torch.cat([x, x_wrap], dim=1)                                           # (B, N+K, C, R)
 
+        # Propagate messages 
         if self.use_sparse and x.device.type != "mps":
-            return self._spmm(x_src, edge_index, w, x.size(1))
-        if wrap_src is None:
-            return self.propagate(edge_index, x=x, edge_weight=w)
-        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)
+            # sparse matmul instead of PyG propagate to reduce memory
+            out = self._spmm(x_src, edge_index, w, x.size(1))
+        elif wrap_src is None:
+            out = self.propagate(edge_index, x=x, edge_weight=w)
+        else:
+            out = self.propagate(edge_index, x=(x_src, x), edge_weight=w)
+        
+        # out: (B, N, C, R)
+        return out  
 
     @staticmethod
     def _spmm(x_src, edge_index, w, num_out):
