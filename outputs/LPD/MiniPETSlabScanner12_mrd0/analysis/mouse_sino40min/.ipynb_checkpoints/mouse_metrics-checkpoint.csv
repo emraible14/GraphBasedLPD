@@ -1,0 +1,10 @@
+method,weights,epoch,input_factor,rel_resid,deviance,bias
+MLEM,,,1,0.137037,4.19678,0.971363
+2d_glm_local_s100,final,,1,0.131861,9.31717,1.01176
+2d_gunet_local_s100,final,,1,0.127766,10.9194,1.00253
+2d_unet2d_s100,final,,1,0.126153,12.1381,0.98711
+3d_glm_shift_s100,final,,1,0.136873,22.0757,0.990518
+3d_gunet_shift_s100,final,,1,0.137829,16.7767,0.996068
+3d_unet3d_s100,final,,1,0.129273,9.54035,0.970846
+2d_glm64_local_s100,final,,1,0.126112,7.603,0.993479
+3d_glm64_shift_s100,final,,1,0.127083,7.52629,0.99201
