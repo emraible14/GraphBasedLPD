@@ -23,6 +23,8 @@ class GraphDual(nn.Module):
         self.net, self.graph, self.hier = net, graph, hier
  
     def forward(self, x: torch.Tensor) -> torch.Tensor:      # x: (B, C, R, V, P)
+        # with torch.autocast(device_type=x.device.type, enabled=False):
+        #     x = x.float()                                    # input may be float16 from autocast
         if self.hier is not None:
             return self.net(x, self.hier)
         return self.net(x, **self.graph.as_kwargs())

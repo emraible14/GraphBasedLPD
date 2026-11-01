@@ -60,12 +60,14 @@ GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
 GUNET_CHECKPOINTING = True
 CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
-CHECKPOINT_PRIMAL = True    # turn on if the UNet3D primal is the one that doesn't fit
+CHECKPOINT_PRIMAL = True     # turn on if the UNet3D primal is the one that doesn't fit
+NORM_GROUPS = 8              # Group size for GroupNorm
+CACHED = True
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
 LEARNING_RATE: float = 1.0e-4
-MAX_LR = 5 * LEARNING_RATE
+MAX_LR = 2 * LEARNING_RATE
 MAX_GRAD_NORM: float = 1.0
 
 # Dataset parameters
@@ -74,11 +76,9 @@ N_IMGS: int = 500
 N_IMGS_VAL: int = 100
 POOL_SIZE = 10000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
-BLUR_SIGMA_MM: float = 2.0     # isotropic Gaussian blur (mm); FWHM = 2.355 * sigma
+BLUR_SIGMA_MM: float = 0.7     # isotropic Gaussian blur (mm); FWHM ≈ 1.65 mm, close to the MiniPET-II system resolution
 # Noise and blur parameters
 NOISE_INTERVAL: tuple = [0.1, 1.2]
-BLUR_KERNEL: int = 5
-SIGMA: float = 2.0
 
 @dataclass(frozen=True)
 class Experiment:
@@ -101,9 +101,9 @@ EXPERIMENTS = {
         Experiment("3d_gunet_shift",  "UNet3D", "GUNet", "axial"),
         Experiment("3d_unet3d",       "UNet3D", "UNet3D"),
     ],
-    "control": [
-        Experiment("ctrl_unet3d_gunet_local", "UNet3D", "GUNet", "local"),
-    ],
+    # "control": [
+    #     Experiment("ctrl_unet3d_gunet_local", "UNet3D", "GUNet", "local"),
+    # ],
     "glm_wide": [
         Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
         Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
@@ -111,6 +111,7 @@ EXPERIMENTS = {
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
 SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab']
+
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, title):
     """Image-domain view: noisy input sinogram, LPD reconstruction, ground truth, error."""
@@ -170,7 +171,8 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
         return nn.ModuleList([
             GraphDual(GLMNetwork(c_in=dual_in_channels(i), c_out=1, c_hidden=exp.glm_hidden,
                                  kernel_size=GLM_KERNEL, num_modules=GLM_MODULES,
-                                 linear_head=True, final_activation=None),
+                                 linear_head=True, final_activation=None, 
+                                 cached=CACHED, norm_groups=NORM_GROUPS),
                       graph=graph)
             for i in range(n_iter)
         ])
@@ -184,7 +186,8 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
             GraphDual(GUNet(in_channels=dual_in_channels(i), out_channels=1,
                             num_levels=GUNET_LEVELS, modules_per_block=GUNET_MODULES,
                             features_start=GUNET_FEATURES, kernel_size=GUNET_KERNEL,
-                            final_activation=None, checkpointing=GUNET_CHECKPOINTING),
+                            final_activation=None, checkpointing=GUNET_CHECKPOINTING, 
+                            cached=CACHED, norm_groups=NORM_GROUPS),
                       hier=hier)
             for i in range(n_iter)
         ])
@@ -210,6 +213,7 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
     n = lambda m: sum(p.numel() for p in m.parameters())
     logger.info(f"Parameters - primal {n(primal_layers):,} | dual {n(dual_layers):,} | total {n(model):,}")
     return model
+
 
 def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
@@ -251,7 +255,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
     # float16 autocast + GradScaler only on CUDA; plain float32 on CPU
     use_amp = device.type == "cuda"
-    scaler = torch.amp.GradScaler("cuda", growth_interval=10, enabled=use_amp)
+    scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     _, x_noisy_sl, img_sl = get_shepp_logan_sino(scan, device, data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
     sino_plane = central_direct_plane(scan)
@@ -296,12 +300,14 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         start_epoch = ck["epoch"] + 1
         logger.info(f"Resumed from epoch {start_epoch}")
 
+    
     for epoch in tqdm(range(start_epoch, args.epochs)):
         train_loader.dataset.set_epoch(epoch)
         
         model.train()
         running_loss = 0.0
-
+        bad_batches, n_good = 0, 0
+        
         for sino_noisy, _, img_clean in train_loader:
             sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (B, 1, R, V, P)
             img_clean = img_clean.to(device).float()                         # (B, W, D, H)
@@ -312,27 +318,42 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
                 # Forward pass
                 output_img = model(sino_noisy)
-                loss_value = loss_fn(output_img, img_clean)
+            
+            loss_value = loss_fn(output_img.float(), img_clean)
+
+            if not torch.isfinite(loss_value):
+                bad_batches += 1
+                continue
 
             # Backward pass
             scaler.scale(loss_value).backward()
 
             # Gradient norm clipping - unscale before clipping, so max_norm applies to the true gradients
             scaler.unscale_(optimizer)
-            clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
+            grad_norm = clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
  
-            scaler.step(optimizer)
             scale = scaler.get_scale()
+            scaler.step(optimizer)
             scaler.update()
 
             # Optionally update the learning rate
             if not scale > scaler.get_scale():
                 lr_scheduler.step()
+            if not torch.isfinite(grad_norm):
+                bad_batches += 1
 
             running_loss += loss_value.item()
+            n_good += 1
         
-        running_loss /= len(train_loader)
+        running_loss /= max(n_good, 1)  # divide by n_good to ignore bad batches
+        if bad_batches:
+            logger.warning(f"Epoch {epoch + 1}: {bad_batches} non-finite batches skipped (loss scale {scaler.get_scale():.0f})")
+    
         val_loss, val_psnr, val_ssim = evaluate()
+        if not np.isfinite(val_loss):
+            logger.error(f"Epoch {epoch + 1}: validation loss is {val_loss}; stopping. "
+                         f"resume.pt still holds epoch {epoch} (last finite).")
+            break
         history["train_loss"].append(running_loss)
         history["val_loss"].append(val_loss)
         history["val_psnr"].append(val_psnr)
@@ -355,7 +376,8 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
                     "file_name": file_name}, tmp)
         os.replace(tmp, ckpt_path)        # atomic: a kill mid-save never corrupts the checkpoint
 
-    torch.save(model.state_dict(), f"{output_path}/{file_name}_final_weights.pt")
+    if np.isfinite(history["val_loss"][-1]):
+        torch.save(model.state_dict(), f"{output_path}/{file_name}_final_weights.pt")
     with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
         pickle.dump({"experiment": exp.__dict__, "history": history, "best_val_loss": best_val}, f)
     logger.info(f"Done. Best val loss {best_val:.3e}")
@@ -424,8 +446,10 @@ def smoke(exp: Experiment, scan, norm_value, device, data_device, args) -> bool:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--family", default="all", choices=["all", *EXPERIMENTS])
-    parser.add_argument("--only", default=None, choices=list(ALL_EXPERIMENTS),
-                        help="run a single experiment by name")
+    parser.add_argument("--only", nargs="+", default=None, choices=list(ALL_EXPERIMENTS),
+                    help="run these experiments by name (overrides --family)")
+    parser.add_argument("--graph_norm", type=int, default=0,
+                        help="GroupNorm groups in the GLM modules of graph duals (0 = off, e.g. 8 = on)")
     parser.add_argument("--scan", default='SmallPET', choices=list(SCANNERS))
     parser.add_argument("--slab_rings", type=int, default=8)
     parser.add_argument("--epochs", type=int, default=200)
@@ -474,7 +498,7 @@ if __name__ == "__main__":
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
 
     if args.only:
-        experiments = [ALL_EXPERIMENTS[args.only]]
+        experiments = [ALL_EXPERIMENTS[name] for name in args.only]
     elif args.family == "all":
         experiments = list(ALL_EXPERIMENTS.values())
     else:

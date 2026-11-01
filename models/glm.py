@@ -1,3 +1,4 @@
+import math
 import torch.nn as nn
 import torch
 import torch.nn.functional as F
@@ -39,6 +40,7 @@ class GraphAggregate(MessagePassing):
         # Stores normalized graph after first call 
         self.cached = cached
         self._cache = None
+        self._A = None
 
         self.use_sparse = use_sparse
  
@@ -110,15 +112,23 @@ class GraphAggregate(MessagePassing):
         # out: (B, N, C, R)
         return out  
 
-    @staticmethod
-    def _spmm(x_src, edge_index, w, num_out):
+    def _spmm(self, x_src, edge_index, w, num_out):
         """out[:, i] = sum_j A[i, j] x_src[:, j] as one sparse matmul, A = normalised
         adjacency (num_out x N+K). Never materialises per-edge tensors, and its backward
         (A^T @ grad) needs only A."""
         B, M, C, R = x_src.shape
         dt = torch.float32 if x_src.dtype in (torch.float16, torch.bfloat16) else x_src.dtype
-        src, dst = edge_index                                  # flow source_to_target
-        A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), check_invariants=False).coalesce()
+        
+        key = (num_out, M, dt, edge_index.device)
+        if self.cached and getattr(self, "_A", None) is not None and self._A[0] == key:
+           A = self._A[1]
+        else:
+            src, dst = edge_index        # flow source_to_target
+            A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), 
+                                        check_invariants=False).coalesce()
+            if self.cached:
+                self._A = (key, A)
+        
         dense = x_src.transpose(0, 1).reshape(M, B * C * R).to(dt)
         with torch.autocast(device_type=x_src.device.type, enabled=False):
             out = torch.sparse.mm(A, dense)                     # (num_out, B*C*R)
@@ -129,21 +139,39 @@ class GraphAggregate(MessagePassing):
 
     def reset_cache(self):
         self._cache = None
+        self._A = None
+
+
+class SampleGroupNorm(nn.Module):
+    """GroupNorm with statistics over ALL nodes of one sample (a whole sinogram), like the
+    GroupNorm in the UNets. Relative intensities between views / planes are kept; only the
+    overall scale and offset of each sample (per channel group) is normalised."""
+
+    def __init__(self, num_groups: int, channels: int):
+        super().__init__()
+        self.gn = nn.GroupNorm(math.gcd(num_groups, channels), channels)   # groups must divide channels
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:                    # x: (B, N, C, R)
+        B, N, C, R = x.shape
+        y = self.gn(x.permute(0, 2, 1, 3).reshape(B, C, N * R))            # stats over (group, N, R)
+        return y.reshape(B, C, N, R).permute(0, 2, 1, 3)
 
 
 class GLMModule(nn.Module):
     """One GLM module: f0 (Conv1d+ReLU) -> ⊕ (graph) -> f1 (residual Conv1d+ReLU)."""
  
-    def __init__(self, c_in, c_out, kernel_size, add_self_loops=True, cached=False):
+    def __init__(self, c_in, c_out, kernel_size, add_self_loops=True, cached=False, norm_groups=0):
         super().__init__()
  
  
         self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
+        self.norm0 = SampleGroupNorm(norm_groups, c_out) if norm_groups else nn.Identity()
         self.relu0 = nn.ReLU()
         
         self.agg = GraphAggregate(add_self_loops, cached)
  
         self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
+        self.norm1 = SampleGroupNorm(norm_groups, c_out) if norm_groups else nn.Identity()
         self.relu1 = nn.ReLU()
  
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
@@ -163,15 +191,15 @@ class GLMModule(nn.Module):
         B, N, C, R = x.shape
  
         # Plain 1D convolutional layer in detector's dimension
-        x_filtered = self.f0(x.reshape(B * N, C, R))
-        x_filtered = self.relu0(x_filtered).reshape(B, N, -1, R)
+        x_filtered = self.f0(x.reshape(B * N, C, R)).reshape(B, N, -1, R)
+        x_filtered = self.relu0(self.norm0(x_filtered))
         
         # Message passing step, aggregate from neighbors
-        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift).reshape(B * N, -1, R)
+        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift)
  
         # Residual 1D convolutational layer in detector's dimension
-        x_refined = self.f1(x_agg)
-        x_out = self.relu1(x_refined + x_agg).reshape(B, N, -1, R)
+        x_refined = self.f1(x_agg.reshape(B * N, -1, R)).reshape(B, N, -1, R)
+        x_out = self.relu1(self.norm1(x_refined) + x_agg)
  
         return x_out
  
@@ -187,7 +215,7 @@ class GLMNetwork(nn.Module):
     """
  
     def __init__(self, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
-                 linear_head=False, final_activation=None, add_self_loops=True, cached=False):
+                 linear_head=False, final_activation=None, add_self_loops=True, cached=False, norm_groups=0):
         super().__init__()
  
         modules = []
@@ -197,7 +225,8 @@ class GLMNetwork(nn.Module):
                                      c_out if (last and not linear_head) else c_hidden,
                                      kernel_size,
                                      add_self_loops,
-                                     cached))
+                                     cached,
+                                     norm_groups))
         self.glm_modules = nn.ModuleList(modules)
         self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
         self.final_activation = final_activation() if final_activation is not None else None

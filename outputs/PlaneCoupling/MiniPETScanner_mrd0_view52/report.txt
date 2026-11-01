@@ -1,0 +1,25 @@
+Plane coupling: MiniPETScanner (MRD 0), view 52, 35 planes x 111 bins, ring pitch 1.18 mm
+Loose set: |dz| <= 3.53 mm, 5.5 candidates per (plane, bin) on average
+Batching check (stride 6): max relative difference 0.0e+00
+
+Connection classes (plane (a,b) -> (a+da, b+db)); 'coupled' = Cn >= 0.05
+ da  db  type        pairs  dz mm    cross |  mean Cn 95th pct  coupled
+------------------------------------------------------------------------------
+  1   1  shift          34   1.18 parallel |    0.274    0.664    88.2%
+  2   2  shift          33   2.35 parallel |    0.000    0.000     0.0%
+  3   3  shift          30   3.53 parallel |    0.000    0.000     0.0%
+
+Threshold choice for the geometric mask
+ thresh | candidates/node  of loose plane pairs outside loose
+----------------------------------------------------------------
+   0.01 |            1.83     33.0%          32             0
+   0.05 |            1.71     30.9%          30             0
+   0.10 |            1.49     26.8%          26             0
+   0.20 |            1.26     22.7%          22             0
+   0.50 |            0.11      2.1%           2             0
+
+Cn       : overlap of the two LORs' voxel footprints, 1 = same voxels, 0 = none
+cross    : |d(a+b) / d(b-a)| = where thin LORs would cross, as a fraction of the half
+           detector chord (0 = chord midpoint, 1 = at the detector; 'parallel' = never)
+coupled  : fraction of (pair, bin) combinations with Cn >= threshold
+outside loose : plane pairs coupled somewhere but excluded by max_dz (should be 0)

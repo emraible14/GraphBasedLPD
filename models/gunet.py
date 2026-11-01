@@ -52,7 +52,9 @@ class GUNet(nn.Module):
             features_start: int = 16,
             kernel_size: int = 7,
             final_activation: Type[nn.Module] = nn.ReLU,
-            checkpointing: bool = False
+            checkpointing: bool = False,
+            cached: bool = False,
+            norm_groups: int = 0
     ) -> None:
         """Initialize the GUNet.
  
@@ -82,6 +84,8 @@ class GUNet(nn.Module):
         self.kernel_size = kernel_size
         self.final_activation = final_activation() if final_activation is not None else None
         self.checkpointing = checkpointing
+        self.cached = cached
+        self.norm_groups = norm_groups
 
         # Encoder 
         self.encoders = nn.ModuleList()
@@ -134,9 +138,12 @@ class GUNet(nn.Module):
         """
         return nn.ModuleList([
                     GLMModule(
-                        in_channels if i == 0 else out_channels, 
-                        out_channels, 
-                        self.kernel_size
+                        c_in=in_channels if i == 0 else out_channels, 
+                        c_out=out_channels, 
+                        kernel_size=self.kernel_size,
+                        add_self_loops=True,
+                        cached=self.cached,
+                        norm_groups=self.norm_groups,
                     ) for i in range(self.modules_per_block)
                 ])
  

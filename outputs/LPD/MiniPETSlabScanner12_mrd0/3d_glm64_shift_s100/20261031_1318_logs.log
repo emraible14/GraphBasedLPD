@@ -1,0 +1,143 @@
+2026-10-31 13:18:23 | INFO | Saving logs to outputs/LPD/MiniPETSlabScanner12_mrd0/3d_glm64_shift_s100/20261031_1318_logs.log...
+2026-10-31 13:18:23 | INFO | Experiment Experiment(name='3d_glm64_shift', primal='UNet3D', dual='GLM', graph_mode='axial', axial='shift', glm_hidden=64) | epochs 200 | images 500 | device cuda
+2026-10-31 13:18:23 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-10-31 13:18:23 | INFO | SinoGraph[axial/shift]: 210 views x 12 planes = 2520 nodes, 9660 edges (24 wrap, flip_shift=2), in-degree 3-4, weights 0.607-1.000
+2026-10-31 13:18:23 | INFO | Parameters - primal 19,262,979 | dual 437,315 | total 19,700,294
+2026-10-31 13:22:14 | INFO | Epoch 1/200 - train 2.599e-02 | val 9.886e-03 | PSNR 20.59 | SSIM 0.189 | VRAM: 0.36 GB
+2026-10-31 13:22:15 | INFO | Shepp-Logan loss: 0.038348
+2026-10-31 13:26:10 | INFO | Epoch 2/200 - train 7.827e-03 | val 6.425e-03 | PSNR 22.26 | SSIM 0.216 | VRAM: 0.36 GB
+2026-10-31 13:30:04 | INFO | Epoch 3/200 - train 5.712e-03 | val 4.940e-03 | PSNR 23.70 | SSIM 0.333 | VRAM: 0.36 GB
+2026-10-31 13:33:58 | INFO | Epoch 4/200 - train 4.388e-03 | val 3.925e-03 | PSNR 24.41 | SSIM 0.431 | VRAM: 0.36 GB
+2026-10-31 13:37:52 | INFO | Epoch 5/200 - train 4.090e-03 | val 3.902e-03 | PSNR 24.64 | SSIM 0.397 | VRAM: 0.36 GB
+2026-10-31 13:41:47 | INFO | Epoch 6/200 - train 3.666e-03 | val 3.235e-03 | PSNR 25.19 | SSIM 0.392 | VRAM: 0.36 GB
+2026-10-31 13:41:48 | INFO | Shepp-Logan loss: 0.021713
+2026-10-31 13:45:42 | INFO | Epoch 7/200 - train 3.066e-03 | val 2.769e-03 | PSNR 25.82 | SSIM 0.451 | VRAM: 0.36 GB
+2026-10-31 13:49:36 | INFO | Epoch 8/200 - train 2.788e-03 | val 2.792e-03 | PSNR 25.88 | SSIM 0.501 | VRAM: 0.36 GB
+2026-10-31 13:53:30 | INFO | Epoch 9/200 - train 2.638e-03 | val 2.449e-03 | PSNR 26.47 | SSIM 0.608 | VRAM: 0.36 GB
+2026-10-31 13:57:24 | INFO | Epoch 10/200 - train 2.442e-03 | val 2.376e-03 | PSNR 26.31 | SSIM 0.464 | VRAM: 0.36 GB
+2026-10-31 14:01:18 | INFO | Epoch 11/200 - train 2.401e-03 | val 2.347e-03 | PSNR 26.75 | SSIM 0.547 | VRAM: 0.36 GB
+2026-10-31 14:01:19 | INFO | Shepp-Logan loss: 0.017024
+2026-10-31 14:05:13 | INFO | Epoch 12/200 - train 2.318e-03 | val 2.222e-03 | PSNR 26.75 | SSIM 0.463 | VRAM: 0.36 GB
+2026-10-31 14:09:07 | INFO | Epoch 13/200 - train 2.259e-03 | val 2.242e-03 | PSNR 27.01 | SSIM 0.673 | VRAM: 0.36 GB
+2026-10-31 14:13:01 | INFO | Epoch 14/200 - train 2.290e-03 | val 2.216e-03 | PSNR 26.73 | SSIM 0.576 | VRAM: 0.36 GB
+2026-10-31 14:16:55 | INFO | Epoch 15/200 - train 2.288e-03 | val 2.244e-03 | PSNR 26.19 | SSIM 0.429 | VRAM: 0.36 GB
+2026-10-31 14:20:49 | INFO | Epoch 16/200 - train 2.448e-03 | val 2.005e-03 | PSNR 27.30 | SSIM 0.637 | VRAM: 0.36 GB
+2026-10-31 14:20:50 | INFO | Shepp-Logan loss: 0.016081
+2026-10-31 14:24:44 | INFO | Epoch 17/200 - train 1.972e-03 | val 1.928e-03 | PSNR 27.42 | SSIM 0.689 | VRAM: 0.36 GB
+2026-10-31 14:28:38 | INFO | Epoch 18/200 - train 2.212e-03 | val 1.926e-03 | PSNR 27.35 | SSIM 0.536 | VRAM: 0.36 GB
+2026-10-31 14:32:32 | INFO | Epoch 19/200 - train 1.995e-03 | val 1.790e-03 | PSNR 27.85 | SSIM 0.738 | VRAM: 0.36 GB
+2026-10-31 14:36:27 | INFO | Epoch 20/200 - train 2.041e-03 | val 1.866e-03 | PSNR 27.54 | SSIM 0.590 | VRAM: 0.36 GB
+2026-10-31 14:40:21 | INFO | Epoch 21/200 - train 1.864e-03 | val 1.683e-03 | PSNR 28.07 | SSIM 0.747 | VRAM: 0.36 GB
+2026-10-31 14:40:22 | INFO | Shepp-Logan loss: 0.013579
+2026-10-31 14:44:16 | INFO | Epoch 22/200 - train 1.911e-03 | val 1.777e-03 | PSNR 27.71 | SSIM 0.778 | VRAM: 0.36 GB
+2026-10-31 14:48:09 | INFO | Epoch 23/200 - train 1.761e-03 | val 1.951e-03 | PSNR 27.44 | SSIM 0.417 | VRAM: 0.36 GB
+2026-10-31 14:52:03 | INFO | Epoch 24/200 - train 2.320e-03 | val 2.236e-03 | PSNR 26.82 | SSIM 0.595 | VRAM: 0.36 GB
+2026-10-31 14:55:56 | INFO | Epoch 25/200 - train 1.683e-03 | val 1.602e-03 | PSNR 28.17 | SSIM 0.725 | VRAM: 0.36 GB
+2026-10-31 14:59:51 | INFO | Epoch 26/200 - train 1.558e-03 | val 1.579e-03 | PSNR 28.29 | SSIM 0.567 | VRAM: 0.36 GB
+2026-10-31 14:59:52 | INFO | Shepp-Logan loss: 0.012068
+2026-10-31 15:03:46 | INFO | Epoch 27/200 - train 1.556e-03 | val 1.636e-03 | PSNR 28.21 | SSIM 0.729 | VRAM: 0.36 GB
+2026-10-31 15:07:39 | INFO | Epoch 28/200 - train 1.541e-03 | val 1.502e-03 | PSNR 28.49 | SSIM 0.615 | VRAM: 0.36 GB
+2026-10-31 15:11:34 | INFO | Epoch 29/200 - train 1.549e-03 | val 2.435e-03 | PSNR 26.58 | SSIM 0.263 | VRAM: 0.36 GB
+2026-10-31 15:15:28 | INFO | Epoch 30/200 - train 1.733e-03 | val 1.421e-03 | PSNR 28.69 | SSIM 0.809 | VRAM: 0.36 GB
+2026-10-31 15:19:22 | INFO | Epoch 31/200 - train 1.597e-03 | val 1.505e-03 | PSNR 28.47 | SSIM 0.762 | VRAM: 0.36 GB
+2026-10-31 15:19:22 | INFO | Shepp-Logan loss: 0.011836
+2026-10-31 15:23:16 | INFO | Epoch 32/200 - train 1.423e-03 | val 1.384e-03 | PSNR 28.74 | SSIM 0.583 | VRAM: 0.36 GB
+2026-10-31 15:27:11 | INFO | Epoch 33/200 - train 1.775e-03 | val 2.110e-03 | PSNR 27.33 | SSIM 0.302 | VRAM: 0.36 GB
+2026-10-31 15:31:04 | INFO | Epoch 34/200 - train 1.812e-03 | val 1.343e-03 | PSNR 29.03 | SSIM 0.792 | VRAM: 0.36 GB
+2026-10-31 15:34:59 | INFO | Epoch 35/200 - train 1.345e-03 | val 1.363e-03 | PSNR 28.97 | SSIM 0.796 | VRAM: 0.36 GB
+2026-10-31 15:38:52 | INFO | Epoch 36/200 - train 1.465e-03 | val 1.344e-03 | PSNR 28.96 | SSIM 0.797 | VRAM: 0.36 GB
+2026-10-31 15:38:53 | INFO | Shepp-Logan loss: 0.011595
+2026-10-31 15:42:46 | INFO | Epoch 37/200 - train 1.327e-03 | val 1.273e-03 | PSNR 29.24 | SSIM 0.834 | VRAM: 0.36 GB
+2026-10-31 15:46:41 | INFO | Epoch 38/200 - train 1.380e-03 | val 1.302e-03 | PSNR 29.06 | SSIM 0.782 | VRAM: 0.36 GB
+2026-10-31 15:50:34 | INFO | Epoch 39/200 - train 1.366e-03 | val 1.258e-03 | PSNR 29.37 | SSIM 0.854 | VRAM: 0.36 GB
+2026-10-31 15:54:28 | INFO | Epoch 40/200 - train 1.278e-03 | val 1.204e-03 | PSNR 29.56 | SSIM 0.854 | VRAM: 0.36 GB
+2026-10-31 15:58:23 | INFO | Epoch 41/200 - train 1.193e-03 | val 1.195e-03 | PSNR 29.57 | SSIM 0.788 | VRAM: 0.36 GB
+2026-10-31 15:58:24 | INFO | Shepp-Logan loss: 0.009500
+2026-10-31 16:02:18 | INFO | Epoch 42/200 - train 1.611e-03 | val 2.216e-03 | PSNR 26.51 | SSIM 0.209 | VRAM: 0.36 GB
+2026-10-31 16:06:11 | INFO | Epoch 43/200 - train 1.302e-03 | val 1.189e-03 | PSNR 29.64 | SSIM 0.871 | VRAM: 0.36 GB
+2026-10-31 16:10:06 | INFO | Epoch 44/200 - train 1.175e-03 | val 1.204e-03 | PSNR 29.54 | SSIM 0.876 | VRAM: 0.36 GB
+2026-10-31 16:13:59 | INFO | Epoch 45/200 - train 1.140e-03 | val 1.168e-03 | PSNR 29.65 | SSIM 0.801 | VRAM: 0.36 GB
+2026-10-31 16:17:53 | INFO | Epoch 46/200 - train 1.095e-03 | val 1.138e-03 | PSNR 29.80 | SSIM 0.798 | VRAM: 0.36 GB
+2026-10-31 16:17:55 | INFO | Shepp-Logan loss: 0.009557
+2026-10-31 16:21:49 | INFO | Epoch 47/200 - train 1.080e-03 | val 1.146e-03 | PSNR 29.73 | SSIM 0.869 | VRAM: 0.36 GB
+2026-10-31 16:25:42 | INFO | Epoch 48/200 - train 1.120e-03 | val 1.101e-03 | PSNR 29.99 | SSIM 0.899 | VRAM: 0.36 GB
+2026-10-31 16:29:15 | WARNING | Epoch 49: 1 non-finite batches skipped (loss scale 262144)
+2026-10-31 16:29:36 | INFO | Epoch 49/200 - train 2.798e-03 | val 1.643e-03 | PSNR 28.31 | SSIM 0.781 | VRAM: 0.36 GB
+2026-10-31 16:33:30 | INFO | Epoch 50/200 - train 1.523e-03 | val 1.215e-03 | PSNR 29.57 | SSIM 0.833 | VRAM: 0.36 GB
+2026-10-31 16:37:24 | INFO | Epoch 51/200 - train 1.181e-03 | val 1.133e-03 | PSNR 29.84 | SSIM 0.844 | VRAM: 0.36 GB
+2026-10-31 16:37:25 | INFO | Shepp-Logan loss: 0.009549
+2026-10-31 16:41:19 | INFO | Epoch 52/200 - train 1.110e-03 | val 1.114e-03 | PSNR 29.97 | SSIM 0.869 | VRAM: 0.36 GB
+2026-10-31 16:45:13 | INFO | Epoch 53/200 - train 1.077e-03 | val 1.065e-03 | PSNR 30.14 | SSIM 0.892 | VRAM: 0.36 GB
+2026-10-31 16:49:08 | INFO | Epoch 54/200 - train 1.035e-03 | val 1.043e-03 | PSNR 30.21 | SSIM 0.887 | VRAM: 0.36 GB
+2026-10-31 16:53:03 | INFO | Epoch 55/200 - train 1.042e-03 | val 1.072e-03 | PSNR 30.08 | SSIM 0.858 | VRAM: 0.36 GB
+2026-10-31 16:56:56 | INFO | Epoch 56/200 - train 1.041e-03 | val 1.021e-03 | PSNR 30.33 | SSIM 0.880 | VRAM: 0.36 GB
+2026-10-31 16:56:57 | INFO | Shepp-Logan loss: 0.008870
+2026-10-31 17:00:51 | INFO | Epoch 57/200 - train 1.003e-03 | val 1.027e-03 | PSNR 30.31 | SSIM 0.897 | VRAM: 0.36 GB
+2026-10-31 17:04:44 | INFO | Epoch 58/200 - train 1.014e-03 | val 9.901e-04 | PSNR 30.44 | SSIM 0.917 | VRAM: 0.36 GB
+2026-10-31 17:08:39 | INFO | Epoch 59/200 - train 9.606e-04 | val 1.053e-03 | PSNR 30.22 | SSIM 0.880 | VRAM: 0.36 GB
+2026-10-31 17:12:32 | INFO | Epoch 60/200 - train 1.008e-03 | val 1.110e-03 | PSNR 29.78 | SSIM 0.566 | VRAM: 0.36 GB
+2026-10-31 17:16:26 | INFO | Epoch 61/200 - train 1.029e-03 | val 9.820e-04 | PSNR 30.48 | SSIM 0.882 | VRAM: 0.36 GB
+2026-10-31 17:16:27 | INFO | Shepp-Logan loss: 0.008579
+2026-10-31 17:20:21 | INFO | Epoch 62/200 - train 9.166e-04 | val 9.474e-04 | PSNR 30.68 | SSIM 0.917 | VRAM: 0.36 GB
+2026-10-31 17:24:16 | INFO | Epoch 63/200 - train 9.111e-04 | val 9.378e-04 | PSNR 30.71 | SSIM 0.925 | VRAM: 0.36 GB
+2026-10-31 17:28:10 | INFO | Epoch 64/200 - train 9.564e-04 | val 9.345e-04 | PSNR 30.75 | SSIM 0.930 | VRAM: 0.36 GB
+2026-10-31 17:32:04 | INFO | Epoch 65/200 - train 9.193e-04 | val 9.206e-04 | PSNR 30.80 | SSIM 0.922 | VRAM: 0.36 GB
+2026-10-31 17:35:59 | INFO | Epoch 66/200 - train 9.388e-04 | val 9.337e-04 | PSNR 30.76 | SSIM 0.924 | VRAM: 0.36 GB
+2026-10-31 17:35:59 | INFO | Shepp-Logan loss: 0.008746
+2026-10-31 17:39:53 | INFO | Epoch 67/200 - train 9.206e-04 | val 1.042e-03 | PSNR 30.14 | SSIM 0.658 | VRAM: 0.36 GB
+2026-10-31 17:43:46 | INFO | Epoch 68/200 - train 9.097e-04 | val 9.301e-04 | PSNR 30.75 | SSIM 0.923 | VRAM: 0.36 GB
+2026-10-31 17:47:40 | INFO | Epoch 69/200 - train 9.354e-04 | val 9.372e-04 | PSNR 30.70 | SSIM 0.812 | VRAM: 0.36 GB
+2026-10-31 17:51:12 | WARNING | Epoch 70: 3 non-finite batches skipped (loss scale 65536)
+2026-10-31 17:51:33 | INFO | Epoch 70/200 - train 4.587e-03 | val 6.763e-03 | PSNR 21.23 | SSIM 0.186 | VRAM: 0.36 GB
+2026-10-31 17:55:27 | INFO | Epoch 71/200 - train 3.000e-03 | val 1.688e-03 | PSNR 28.16 | SSIM 0.668 | VRAM: 0.36 GB
+2026-10-31 17:55:27 | INFO | Shepp-Logan loss: 0.011563
+2026-10-31 17:59:20 | INFO | Epoch 72/200 - train 1.726e-03 | val 1.381e-03 | PSNR 28.95 | SSIM 0.779 | VRAM: 0.36 GB
+2026-10-31 18:03:14 | INFO | Epoch 73/200 - train 1.264e-03 | val 1.261e-03 | PSNR 29.37 | SSIM 0.761 | VRAM: 0.36 GB
+2026-10-31 18:07:07 | INFO | Epoch 74/200 - train 1.396e-03 | val 1.184e-03 | PSNR 29.62 | SSIM 0.754 | VRAM: 0.36 GB
+2026-10-31 18:11:01 | INFO | Epoch 75/200 - train 1.115e-03 | val 1.114e-03 | PSNR 29.92 | SSIM 0.839 | VRAM: 0.36 GB
+2026-10-31 18:14:54 | INFO | Epoch 76/200 - train 1.148e-03 | val 1.293e-03 | PSNR 29.28 | SSIM 0.813 | VRAM: 0.36 GB
+2026-10-31 18:14:55 | INFO | Shepp-Logan loss: 0.010382
+2026-10-31 18:18:48 | INFO | Epoch 77/200 - train 1.366e-03 | val 1.119e-03 | PSNR 29.94 | SSIM 0.792 | VRAM: 0.36 GB
+2026-10-31 18:22:41 | INFO | Epoch 78/200 - train 1.058e-03 | val 1.055e-03 | PSNR 30.20 | SSIM 0.884 | VRAM: 0.36 GB
+2026-10-31 18:26:35 | INFO | Epoch 79/200 - train 1.005e-03 | val 1.041e-03 | PSNR 30.22 | SSIM 0.891 | VRAM: 0.36 GB
+2026-10-31 18:30:28 | INFO | Epoch 80/200 - train 1.037e-03 | val 1.075e-03 | PSNR 30.10 | SSIM 0.724 | VRAM: 0.36 GB
+2026-10-31 18:34:22 | INFO | Epoch 81/200 - train 9.858e-04 | val 1.031e-03 | PSNR 30.28 | SSIM 0.855 | VRAM: 0.36 GB
+2026-10-31 18:34:22 | INFO | Shepp-Logan loss: 0.008988
+2026-10-31 18:38:16 | INFO | Epoch 82/200 - train 9.823e-04 | val 1.051e-03 | PSNR 30.23 | SSIM 0.823 | VRAM: 0.36 GB
+2026-10-31 18:42:09 | INFO | Epoch 83/200 - train 9.620e-04 | val 1.012e-03 | PSNR 30.39 | SSIM 0.903 | VRAM: 0.36 GB
+2026-10-31 18:46:02 | INFO | Epoch 84/200 - train 9.739e-04 | val 9.889e-04 | PSNR 30.47 | SSIM 0.857 | VRAM: 0.36 GB
+2026-10-31 18:49:56 | INFO | Epoch 85/200 - train 9.646e-04 | val 1.185e-03 | PSNR 29.48 | SSIM 0.561 | VRAM: 0.36 GB
+2026-10-31 18:53:49 | INFO | Epoch 86/200 - train 9.992e-04 | val 9.644e-04 | PSNR 30.59 | SSIM 0.916 | VRAM: 0.36 GB
+2026-10-31 18:53:49 | INFO | Shepp-Logan loss: 0.008434
+2026-10-31 18:57:43 | INFO | Epoch 87/200 - train 9.775e-04 | val 9.791e-04 | PSNR 30.49 | SSIM 0.907 | VRAM: 0.36 GB
+2026-10-31 19:01:37 | INFO | Epoch 88/200 - train 9.050e-04 | val 9.588e-04 | PSNR 30.63 | SSIM 0.869 | VRAM: 0.36 GB
+2026-10-31 19:05:30 | INFO | Epoch 89/200 - train 9.446e-04 | val 9.428e-04 | PSNR 30.70 | SSIM 0.893 | VRAM: 0.36 GB
+2026-10-31 19:09:24 | INFO | Epoch 90/200 - train 9.469e-04 | val 9.510e-04 | PSNR 30.70 | SSIM 0.912 | VRAM: 0.36 GB
+2026-10-31 19:13:17 | INFO | Epoch 91/200 - train 9.448e-04 | val 9.837e-04 | PSNR 30.51 | SSIM 0.836 | VRAM: 0.36 GB
+2026-10-31 19:13:17 | INFO | Shepp-Logan loss: 0.009478
+2026-10-31 19:17:11 | INFO | Epoch 92/200 - train 8.726e-04 | val 9.268e-04 | PSNR 30.78 | SSIM 0.924 | VRAM: 0.36 GB
+2026-10-31 19:21:05 | INFO | Epoch 93/200 - train 9.873e-04 | val 9.258e-04 | PSNR 30.79 | SSIM 0.920 | VRAM: 0.36 GB
+2026-10-31 19:24:58 | INFO | Epoch 94/200 - train 9.504e-04 | val 9.817e-04 | PSNR 30.56 | SSIM 0.905 | VRAM: 0.36 GB
+2026-10-31 19:28:51 | INFO | Epoch 95/200 - train 9.832e-04 | val 9.532e-04 | PSNR 30.62 | SSIM 0.776 | VRAM: 0.36 GB
+2026-10-31 19:32:45 | INFO | Epoch 96/200 - train 9.110e-04 | val 9.077e-04 | PSNR 30.88 | SSIM 0.914 | VRAM: 0.36 GB
+2026-10-31 19:32:46 | INFO | Shepp-Logan loss: 0.008297
+2026-10-31 19:36:40 | INFO | Epoch 97/200 - train 8.976e-04 | val 9.247e-04 | PSNR 30.76 | SSIM 0.919 | VRAM: 0.36 GB
+2026-10-31 19:40:33 | INFO | Epoch 98/200 - train 8.958e-04 | val 9.044e-04 | PSNR 30.89 | SSIM 0.881 | VRAM: 0.36 GB
+2026-10-31 19:44:28 | INFO | Epoch 99/200 - train 8.755e-04 | val 8.860e-04 | PSNR 30.97 | SSIM 0.897 | VRAM: 0.36 GB
+2026-10-31 19:48:22 | INFO | Epoch 100/200 - train 8.275e-04 | val 8.808e-04 | PSNR 31.00 | SSIM 0.903 | VRAM: 0.36 GB
+2026-10-31 19:52:16 | INFO | Epoch 101/200 - train 8.427e-04 | val 8.617e-04 | PSNR 31.11 | SSIM 0.928 | VRAM: 0.36 GB
+2026-10-31 19:52:17 | INFO | Shepp-Logan loss: 0.006917
+2026-10-31 19:56:11 | INFO | Epoch 102/200 - train 8.492e-04 | val 8.423e-04 | PSNR 31.21 | SSIM 0.936 | VRAM: 0.36 GB
+2026-10-31 20:00:05 | INFO | Epoch 103/200 - train 9.301e-04 | val 8.962e-04 | PSNR 30.82 | SSIM 0.882 | VRAM: 0.36 GB
+2026-10-31 20:03:59 | INFO | Epoch 104/200 - train 8.783e-04 | val 8.414e-04 | PSNR 31.22 | SSIM 0.919 | VRAM: 0.36 GB
+2026-10-31 20:07:54 | INFO | Epoch 105/200 - train 9.016e-04 | val 9.242e-04 | PSNR 30.83 | SSIM 0.892 | VRAM: 0.36 GB
+2026-10-31 20:11:47 | INFO | Epoch 106/200 - train 8.303e-04 | val 8.354e-04 | PSNR 31.29 | SSIM 0.939 | VRAM: 0.36 GB
+2026-10-31 20:11:49 | INFO | Shepp-Logan loss: 0.008094
+2026-10-31 20:15:43 | INFO | Epoch 107/200 - train 8.578e-04 | val 8.828e-04 | PSNR 31.04 | SSIM 0.898 | VRAM: 0.36 GB
+2026-10-31 20:19:36 | INFO | Epoch 108/200 - train 8.309e-04 | val 8.334e-04 | PSNR 31.27 | SSIM 0.936 | VRAM: 0.36 GB
+2026-10-31 20:23:31 | INFO | Epoch 109/200 - train 8.284e-04 | val 8.254e-04 | PSNR 31.32 | SSIM 0.936 | VRAM: 0.36 GB
+2026-10-31 20:27:25 | INFO | Epoch 110/200 - train 8.201e-04 | val 7.999e-04 | PSNR 31.45 | SSIM 0.922 | VRAM: 0.36 GB
+2026-10-31 20:31:19 | INFO | Epoch 111/200 - train 7.999e-04 | val 8.800e-04 | PSNR 30.91 | SSIM 0.915 | VRAM: 0.36 GB
+2026-10-31 20:31:20 | INFO | Shepp-Logan loss: 0.005650
+2026-10-31 20:35:14 | INFO | Epoch 112/200 - train 8.292e-04 | val 8.093e-04 | PSNR 31.39 | SSIM 0.942 | VRAM: 0.36 GB
+2026-10-31 20:39:07 | INFO | Epoch 113/200 - train 8.003e-04 | val 7.956e-04 | PSNR 31.47 | SSIM 0.931 | VRAM: 0.36 GB

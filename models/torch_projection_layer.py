@@ -15,6 +15,7 @@ class TorchProjectionLayer(torch.autograd.Function):
     """Custom PyTorch layer to use parallelproj projections with PyTorch's autograd engine."""
 
     @staticmethod
+    @torch.amp.custom_fwd(device_type="cuda", cast_inputs=torch.float32)
     def forward(
         ctx,
         x: torch.Tensor,
@@ -66,6 +67,7 @@ class TorchProjectionLayer(torch.autograd.Function):
         return y
 
     @staticmethod
+    @torch.amp.custom_bwd(device_type="cuda")
     def backward(ctx, grad_output: torch.Tensor) -> tuple:
         """Backward pass of the autograd function.
 
@@ -80,6 +82,7 @@ class TorchProjectionLayer(torch.autograd.Function):
                 The gradient of the input tensor, None (no gradient for projector), None (no gradient for use_adjoint flag).
                 in_shape=img_shape if use_adjoint=True, else in_shape=sino_shape.
         """
+        grad_output = grad_output.float()
 
         # Get the projector and the use_adjoint flag from the context
         projector: RegularPolygonPETProjector = ctx.projector

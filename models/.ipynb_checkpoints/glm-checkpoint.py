@@ -1,3 +1,4 @@
+import math
 import torch.nn as nn
 import torch
 import torch.nn.functional as F
@@ -12,10 +13,6 @@ def _shift_bins(x: torch.Tensor, k: int) -> torch.Tensor:
         return F.pad(x[..., :k], (-k, 0))
     return x
  
- 
-# --------------------------------------------------------------------------- #
-# Message passing (the ⊕ in eq. 18) -- PyG MessagePassing + gcn_norm
-# --------------------------------------------------------------------------- #
 class GraphAggregate(MessagePassing):
     """Parameter-free GCN propagation, D^-1/2 (A + I) D^-1/2 (eq. 14),
     over the node axis of x (B, N, C, R).
@@ -39,82 +36,99 @@ class GraphAggregate(MessagePassing):
     def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
         super().__init__(aggr="add", node_dim=1)
         self.add_self_loops = add_self_loops
+
+        # Stores normalized graph after first call 
         self.cached = cached
         self._cache = None
+        self._A = None
+
         self.use_sparse = use_sparse
  
-    def _normalise(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
+    def _normalize(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
         dev = edge_index.device
         E = edge_index.size(1)
+        
+        # Define weights, 1's if no weights passed
         w = (torch.ones(E, device=dev, dtype=dtype) if edge_weight is None
              else edge_weight.to(device=dev, dtype=dtype))
+        
+        # Edge wrap flags, 1 if edge message must be mirrored and shifted
         flip = (torch.zeros(E, dtype=torch.bool, device=dev) if edge_flip is None
                 else edge_flip.to(dev))
+        
+        # Add self-loops, must be done manually to keep flip aligned
         if self.add_self_loops:
+            # Self-loops always have weight 1 and never need to be flipped
             loop = torch.arange(num_nodes, device=dev)
             edge_index = torch.cat([edge_index, torch.stack([loop, loop])], dim=1)
             w = torch.cat([w, torch.ones(num_nodes, device=dev, dtype=dtype)])
             flip = torch.cat([flip, torch.zeros(num_nodes, dtype=torch.bool, device=dev)])
+
+        # Symmetric normalization of weights
         edge_index, w = gcn_norm(edge_index, w, num_nodes=num_nodes,
                                  add_self_loops=False, flow=self.flow, dtype=dtype)
         return edge_index, w, flip
- 
-    def _prepare(self, edge_index, edge_weight, edge_flip, num_nodes, dtype):
-        """Normalise, then redirect the wrap edges to source rows N, N+1, ... N+K-1."""
-        edge_index, w, flip = self._normalise(edge_index, edge_weight, edge_flip, num_nodes, dtype)
-        if not bool(flip.any()):
-            return edge_index, w, None
-        k = flip.nonzero().squeeze(1)
-        src, dst = edge_index
-        wrap_src = src[k]                                    # original source node of each wrap edge
-        src = src.clone()
-        src[k] = num_nodes + torch.arange(k.numel(), device=src.device)
-        return torch.stack([src, dst]), w, wrap_src
 
-    # def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
-    #     if self.cached and self._cache is not None:
-    #         edge_index, w, wrap_src = self._cache
-    #     else:
-    #         edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
-    #                                                 x.size(1), x.dtype)
-    #         if self.cached:
-    #             self._cache = (edge_index, w, wrap_src)
-
-    #     if wrap_src is None:                                 # no wrap edges (e.g. plane mode)
-    #         return self.propagate(edge_index, x=x, edge_weight=w)
-
-    #     x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))   # (B, K, C, R)
-    #     x_src = torch.cat([x, x_wrap], dim=1)                                        # (B, N+K, C, R)
-    #     return self.propagate(edge_index, x=(x_src, x), edge_weight=w)               # out: (B, N, C, R)
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+        # x has shape (B, N, C, R)
+        # edge_index has shape [2, E]
+
         if self.cached and self._cache is not None:
+            # Use cached edge_index and weights when graph is unchanging
             edge_index, w, wrap_src = self._cache
         else:
-            edge_index, w, wrap_src = self._prepare(edge_index, edge_weight, edge_flip,
-                                                    x.size(1), x.dtype)
+            # Normalize 
+            edge_index, w, flip = self._normalize(edge_index, edge_weight, edge_flip, num_nodes=x.size(1), dtype=x.dtype)
+
+            if not bool(flip.any()):
+                # No wrap edges (e.g. plane mode)
+                wrap_src = None
+            else:
+                k = flip.nonzero().squeeze(1)                                       # indices of wrap edges
+                src, dst = edge_index
+                wrap_src = src[k]                                                   # original source node of each wrap edge
+                src = src.clone()                                                   # make independent copy 
+                src[k] = x.size(1) + torch.arange(k.numel(), device=src.device)     # redirect wrap edge srcs to virtual node N...N+K-1
+                edge_index = torch.stack([src, dst])
+
             if self.cached:
                 self._cache = (edge_index, w, wrap_src)
 
         x_src = x
         if wrap_src is not None:
-            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))
-            x_src = torch.cat([x, x_wrap], dim=1)                          # (B, N+K, C, R)
+            # Create virtual nodes with flipped data and concat with x
+            x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))     # (B, K, C, R)
+            x_src = torch.cat([x, x_wrap], dim=1)                                           # (B, N+K, C, R)
 
+        # Propagate messages 
         if self.use_sparse and x.device.type != "mps":
-            return self._spmm(x_src, edge_index, w, x.size(1))
-        if wrap_src is None:
-            return self.propagate(edge_index, x=x, edge_weight=w)
-        return self.propagate(edge_index, x=(x_src, x), edge_weight=w)
+            # sparse matmul instead of PyG propagate to reduce memory
+            out = self._spmm(x_src, edge_index, w, x.size(1))
+        elif wrap_src is None:
+            out = self.propagate(edge_index, x=x, edge_weight=w)
+        else:
+            out = self.propagate(edge_index, x=(x_src, x), edge_weight=w)
+        
+        # out: (B, N, C, R)
+        return out  
 
-    @staticmethod
-    def _spmm(x_src, edge_index, w, num_out):
+    def _spmm(self, x_src, edge_index, w, num_out):
         """out[:, i] = sum_j A[i, j] x_src[:, j] as one sparse matmul, A = normalised
         adjacency (num_out x N+K). Never materialises per-edge tensors, and its backward
         (A^T @ grad) needs only A."""
         B, M, C, R = x_src.shape
         dt = torch.float32 if x_src.dtype in (torch.float16, torch.bfloat16) else x_src.dtype
-        src, dst = edge_index                                  # flow source_to_target
-        A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), check_invariants=False).coalesce()
+        
+        key = (num_out, M, dt, edge_index.device)
+        if self.cached and getattr(self, "_A", None) is not None and self._A[0] == key:
+           A = self._A[1]
+        else:
+            src, dst = edge_index        # flow source_to_target
+            A = torch.sparse_coo_tensor(torch.stack([dst, src]), w.to(dt), (num_out, M), 
+                                        check_invariants=False).coalesce()
+            if self.cached:
+                self._A = (key, A)
+        
         dense = x_src.transpose(0, 1).reshape(M, B * C * R).to(dt)
         with torch.autocast(device_type=x_src.device.type, enabled=False):
             out = torch.sparse.mm(A, dense)                     # (num_out, B*C*R)
@@ -125,21 +139,39 @@ class GraphAggregate(MessagePassing):
 
     def reset_cache(self):
         self._cache = None
+        self._A = None
+
+
+class SampleGroupNorm(nn.Module):
+    """GroupNorm with statistics over ALL nodes of one sample (a whole sinogram), like the
+    GroupNorm in the UNets. Relative intensities between views / planes are kept; only the
+    overall scale and offset of each sample (per channel group) is normalised."""
+
+    def __init__(self, num_groups: int, channels: int):
+        super().__init__()
+        self.gn = nn.GroupNorm(math.gcd(num_groups, channels), channels)   # groups must divide channels
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:                    # x: (B, N, C, R)
+        B, N, C, R = x.shape
+        y = self.gn(x.permute(0, 2, 1, 3).reshape(B, C, N * R))            # stats over (group, N, R)
+        return y.reshape(B, C, N, R).permute(0, 2, 1, 3)
 
 
 class GLMModule(nn.Module):
     """One GLM module: f0 (Conv1d+ReLU) -> ⊕ (graph) -> f1 (residual Conv1d+ReLU)."""
  
-    def __init__(self, c_in, c_out, kernel_size, add_self_loops=True, cached=False):
+    def __init__(self, c_in, c_out, kernel_size, add_self_loops=True, cached=False, norm_groups=0):
         super().__init__()
  
  
         self.f0 = nn.Conv1d(c_in, c_out, kernel_size, padding=kernel_size // 2)
+        self.norm0 = SampleGroupNorm(norm_groups, c_out) if norm_groups else nn.Identity()
         self.relu0 = nn.ReLU()
         
         self.agg = GraphAggregate(add_self_loops, cached)
  
         self.f1 = nn.Conv1d(c_out, c_out, kernel_size, padding=kernel_size // 2)
+        self.norm1 = SampleGroupNorm(norm_groups, c_out) if norm_groups else nn.Identity()
         self.relu1 = nn.ReLU()
  
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
@@ -159,15 +191,15 @@ class GLMModule(nn.Module):
         B, N, C, R = x.shape
  
         # Plain 1D convolutional layer in detector's dimension
-        x_filtered = self.f0(x.reshape(B * N, C, R))
-        x_filtered = self.relu0(x_filtered).reshape(B, N, -1, R)
+        x_filtered = self.f0(x.reshape(B * N, C, R)).reshape(B, N, -1, R)
+        x_filtered = self.relu0(self.norm0(x_filtered))
         
         # Message passing step, aggregate from neighbors
-        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift).reshape(B * N, -1, R)
+        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift)
  
         # Residual 1D convolutational layer in detector's dimension
-        x_refined = self.f1(x_agg)
-        x_out = self.relu1(x_refined + x_agg).reshape(B, N, -1, R)
+        x_refined = self.f1(x_agg.reshape(B * N, -1, R)).reshape(B, N, -1, R)
+        x_out = self.relu1(self.norm1(x_refined) + x_agg)
  
         return x_out
  
@@ -183,7 +215,7 @@ class GLMNetwork(nn.Module):
     """
  
     def __init__(self, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
-                 linear_head=False, final_activation=None, add_self_loops=True, cached=False):
+                 linear_head=False, final_activation=None, add_self_loops=True, cached=False, norm_groups=0):
         super().__init__()
  
         modules = []
@@ -193,7 +225,8 @@ class GLMNetwork(nn.Module):
                                      c_out if (last and not linear_head) else c_hidden,
                                      kernel_size,
                                      add_self_loops,
-                                     cached))
+                                     cached,
+                                     norm_groups))
         self.glm_modules = nn.ModuleList(modules)
         self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
         self.final_activation = final_activation() if final_activation is not None else None
