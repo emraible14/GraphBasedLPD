@@ -1,0 +1,26 @@
+2026-11-02 05:28:47 | INFO | Saving logs to outputs/LPD/MiniPETSlabScanner12_mrd0/2d_gunet_local_s100/20261102_0528_logs.log...
+2026-11-02 05:28:47 | INFO | Experiment Experiment(name='2d_gunet_local', primal='UNet2D', dual='GUNet', graph_mode='local', axial='shift', glm_hidden=32) | epochs 200 | images 500 | device cuda
+2026-11-02 05:28:47 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-11-02 05:28:48 | INFO | SinoHierarchy: 3 pooling levels, views only
+  L0: SinoGraph[local]: 210 views x 12 planes = 2520 nodes, 5040 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+  L1: SinoGraph[local@L1]: 105 views x 12 planes = 1260 nodes, 2520 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+  L2: SinoGraph[local@L2]: 53 views x 12 planes = 636 nodes, 1272 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 0.998-0.999
+  L3: SinoGraph[local@L3]: 27 views x 12 planes = 324 nodes, 648 edges (24 wrap, flip_shift=2), in-degree 2-2, weights 0.993-0.997
+2026-11-02 05:28:48 | INFO | Parameters - primal 6,430,851 | dual 6,331,139 | total 12,761,990
+2026-11-02 05:28:50 | INFO | Resumed from epoch 15
+2026-11-02 05:39:51 | INFO | Epoch 16/200 - train 2.201e-03 | val 1.970e-03 | PSNR 27.26 | SSIM 0.585 | VRAM: 0.30 GB
+2026-11-02 05:39:52 | INFO | Shepp-Logan loss: 0.017508
+2026-11-02 05:50:56 | INFO | Epoch 17/200 - train 2.005e-03 | val 2.009e-03 | PSNR 27.15 | SSIM 0.514 | VRAM: 0.30 GB
+2026-11-02 06:01:59 | INFO | Epoch 18/200 - train 2.249e-03 | val 1.947e-03 | PSNR 27.31 | SSIM 0.590 | VRAM: 0.30 GB
+2026-11-02 06:13:03 | INFO | Epoch 19/200 - train 1.999e-03 | val 1.875e-03 | PSNR 27.47 | SSIM 0.656 | VRAM: 0.30 GB
+2026-11-02 06:24:07 | INFO | Epoch 20/200 - train 2.248e-03 | val 1.937e-03 | PSNR 27.33 | SSIM 0.666 | VRAM: 0.30 GB
+2026-11-02 06:35:11 | INFO | Epoch 21/200 - train 1.860e-03 | val 1.760e-03 | PSNR 27.74 | SSIM 0.632 | VRAM: 0.30 GB
+2026-11-02 06:35:12 | INFO | Shepp-Logan loss: 0.015768
+2026-11-02 06:46:15 | INFO | Epoch 22/200 - train 1.893e-03 | val 1.749e-03 | PSNR 27.77 | SSIM 0.686 | VRAM: 0.30 GB
+2026-11-02 06:57:19 | INFO | Epoch 23/200 - train 2.031e-03 | val 1.863e-03 | PSNR 27.49 | SSIM 0.566 | VRAM: 0.30 GB
+2026-11-02 07:08:22 | INFO | Epoch 24/200 - train 2.323e-03 | val 3.703e-03 | PSNR 24.55 | SSIM 0.277 | VRAM: 0.30 GB
+2026-11-02 07:19:26 | INFO | Epoch 25/200 - train 2.137e-03 | val 1.699e-03 | PSNR 27.96 | SSIM 0.730 | VRAM: 0.30 GB
+2026-11-02 07:30:30 | INFO | Epoch 26/200 - train 1.591e-03 | val 1.611e-03 | PSNR 28.15 | SSIM 0.707 | VRAM: 0.30 GB
+2026-11-02 07:30:31 | INFO | Shepp-Logan loss: 0.014283
+2026-11-02 07:41:36 | INFO | Epoch 27/200 - train 1.586e-03 | val 1.642e-03 | PSNR 28.10 | SSIM 0.693 | VRAM: 0.30 GB
+2026-11-02 07:52:39 | INFO | Epoch 28/200 - train 1.615e-03 | val 1.525e-03 | PSNR 28.45 | SSIM 0.792 | VRAM: 0.30 GB
