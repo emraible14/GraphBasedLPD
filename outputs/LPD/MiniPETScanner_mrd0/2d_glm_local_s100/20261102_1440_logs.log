@@ -1,0 +1,5 @@
+2026-11-02 14:40:38 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/2d_glm_local_s100/20261102_1440_logs.log...
+2026-11-02 14:40:38 | INFO | Experiment Experiment(name='2d_glm_local', primal='UNet2D', dual='GLM', graph_mode='local', axial='shift', glm_hidden=32) | epochs 1 | images 500 | device cuda
+2026-11-02 14:40:38 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-11-02 14:40:39 | INFO | SinoGraph[local]: 210 views x 35 planes = 7350 nodes, 14700 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+2026-11-02 14:40:39 | INFO | Parameters - primal 6,430,851 | dual 111,139 | total 6,541,990

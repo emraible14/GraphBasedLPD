@@ -32,7 +32,7 @@ class GraphDual(nn.Module):
  
 class LPD(nn.Module):
     """The Learned Primal-Dual (LPD) algorithm. Adapted from Simone Bonino's implementation"""
- 
+    
     def __init__(
         self,
         n_iter: int,
@@ -42,8 +42,8 @@ class LPD(nn.Module):
         normalization_value: float = 1.0,
         primal_3d: bool = False,
         dual_3d: bool = False,
-        checkpoint_dual: bool = False, 
-        checkpoint_primal: bool = False
+        checkpoint_dual_iters = (), 
+        checkpoint_primal_iters = ()
     ):
         """Initialise the LPD algorithm.
 
@@ -74,8 +74,8 @@ class LPD(nn.Module):
         self.normalization_value = normalization_value
         self.primal_3d = primal_3d
         self.dual_3d = dual_3d
-        self.checkpoint_dual = checkpoint_dual
-        self.checkpoint_primal = checkpoint_primal
+        self.checkpoint_dual_iters = checkpoint_dual_iters
+        self.checkpoint_primal_iters = checkpoint_primal_iters
 
         # Define the projector layer
         self.proj_layer = TorchProjectionLayer.apply
@@ -100,18 +100,19 @@ class LPD(nn.Module):
             return self.dual_layers[i](x)
         return self._to3D_dual(self.dual_layers[i](self._to2D_dual(x)))
 
-    def _use_ckpt(self, flag: bool) -> bool:
-        return flag and self.training and torch.is_grad_enabled()
+    def _use_ckpt(self, ckpt_iters, i: int) -> bool:
+        return self.training and torch.is_grad_enabled() and (i in ckpt_iters)
+        # return flag and self.training and torch.is_grad_enabled()
 
     def _primal(self, i: int, x: torch.Tensor) -> torch.Tensor:
         """With checkpointing, only the input of each iteration's network is stored;
         its activations are recomputed in backward (one network at a time)."""
-        if self._use_ckpt(self.checkpoint_primal):
+        if self._use_ckpt(self.checkpoint_primal_iters, i):
             return checkpoint(self._primal_apply, i, x, use_reentrant=False)
         return self._primal_apply(i, x)
 
     def _dual(self, i: int, x: torch.Tensor) -> torch.Tensor:
-        if self._use_ckpt(self.checkpoint_dual):
+        if self._use_ckpt(self.checkpoint_dual_iters, i):
             return checkpoint(self._dual_apply, i, x, use_reentrant=False)
         return self._dual_apply(i, x)
  

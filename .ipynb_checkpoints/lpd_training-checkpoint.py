@@ -16,6 +16,7 @@ Usage
 """
 import argparse
 import gc
+import math
 import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import pickle
@@ -59,10 +60,10 @@ UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
 GUNET_CHECKPOINTING = True
-CHECKPOINT_DUAL = True       # recompute dual nets in backward: large memory saving, ~+30% time
-CHECKPOINT_PRIMAL = True     # turn on if the UNet3D primal is the one that doesn't fit
+CKPT_DUAL_ITERS = {"UNet2D": (0, 1), "UNet3D": (0,), "GLM": (0,), "GUNet": (0,)}
+CKPT_PRIMAL_ITERS = {"UNet2D": (0,), "UNet3D": (0,)}
 NORM_GROUPS = 8              # Group size for GroupNorm
-CACHED = True
+CACHED = False
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
@@ -71,10 +72,11 @@ MAX_LR = 2 * LEARNING_RATE
 MAX_GRAD_NORM: float = 1.0
 
 # Dataset parameters
-BATCH_SIZE: int = 4
+BATCH_SIZE: int = 4            # effective batch (one optimizer step)
+ACCUM_STEPS: int = 2           # micro-batches per step -> micro-batch = BATCH_SIZE // ACCUM_STEPS
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
-POOL_SIZE = 10000
+POOL_SIZE = 2000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
 BLUR_SIGMA_MM: float = 0.7     # isotropic Gaussian blur (mm); FWHM ≈ 1.65 mm, close to the MiniPET-II system resolution
 # Noise and blur parameters
@@ -198,6 +200,7 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
 def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
     primal_layers = build_unets(exp.primal, NUM_LPD_ITERATIONS, lambda i: i + 1, dual=False)
     dual_layers = build_duals(exp, NUM_LPD_ITERATIONS, scan, device)
+    
     model = LPD(
         n_iter=NUM_LPD_ITERATIONS,
         projector=scan.proj,
@@ -206,8 +209,8 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
         normalization_value=norm_value,
         primal_3d=(exp.primal == "UNet3D"),
         dual_3d=(exp.dual != "UNet2D"),          # graph duals and UNet3D take (B, C, R, V, P)
-        checkpoint_primal=CHECKPOINT_PRIMAL,
-        checkpoint_dual=CHECKPOINT_DUAL and exp.dual in ("UNet2D", "UNet3D"),
+        checkpoint_primal_iters=CKPT_PRIMAL_ITERS[exp.primal],
+        checkpoint_dual_iters=((0, 1) if exp.glm_hidden == 64 else CKPT_DUAL_ITERS[exp.dual]),
     ).to(device)
  
     n = lambda m: sum(p.numel() for p in m.parameters())
@@ -247,7 +250,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     ], lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
                           max_lr=MAX_LR,
-                          steps_per_epoch=len(train_loader),
+                          steps_per_epoch=math.ceil(len(train_loader) / ACCUM_STEPS),
                           epochs=args.epochs)
 
 
@@ -303,47 +306,79 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     
     for epoch in tqdm(range(start_epoch, args.epochs)):
         train_loader.dataset.set_epoch(epoch)
+        torch.cuda.reset_peak_memory_stats()
         
         model.train()
         running_loss = 0.0
         bad_batches, n_good = 0, 0
         
-        for sino_noisy, _, img_clean in train_loader:
-            sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (B, 1, R, V, P)
-            img_clean = img_clean.to(device).float()                         # (B, W, D, H)
-
-            # Zero the parameter gradients
-            optimizer.zero_grad(set_to_none=True)
+        optimizer.zero_grad(set_to_none=True)
+        n_micro = len(train_loader)
+        for k, (sino_noisy, _, img_clean) in enumerate(train_loader):
+            sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (b, 1, R, V, P)
+            img_clean = img_clean.to(device).float()                         # (b, W, D, H)
 
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
-                # Forward pass
                 output_img = model(sino_noisy)
-            
             loss_value = loss_fn(output_img.float(), img_clean)
 
-            if not torch.isfinite(loss_value):
+            if torch.isfinite(loss_value):
+                # gradients add up over the micro-batches; / ACCUM_STEPS -> mean over the full batch
+                scaler.scale(loss_value / ACCUM_STEPS).backward()
+                running_loss += loss_value.item()
+                n_good += 1
+            else:
                 bad_batches += 1
-                continue
+            del output_img, loss_value
 
-            # Backward pass
-            scaler.scale(loss_value).backward()
+            # one optimizer step per ACCUM_STEPS micro-batches (and at the end of the epoch)
+            if (k + 1) % ACCUM_STEPS == 0 or k + 1 == n_micro:
+                scaler.unscale_(optimizer)                                   # before clipping
+                grad_norm = clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
+                scale = scaler.get_scale()
+                scaler.step(optimizer)
+                scaler.update()
+                if not scale > scaler.get_scale():
+                    lr_scheduler.step()
+                if not torch.isfinite(grad_norm):
+                    bad_batches += 1
+                optimizer.zero_grad(set_to_none=True)
+        # for sino_noisy, _, img_clean in train_loader:
+            # sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (B, 1, R, V, P)
+            # img_clean = img_clean.to(device).float()                         # (B, W, D, H)
 
-            # Gradient norm clipping - unscale before clipping, so max_norm applies to the true gradients
-            scaler.unscale_(optimizer)
-            grad_norm = clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
+            # # Zero the parameter gradients
+            # optimizer.zero_grad(set_to_none=True)
+
+            # with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+            #     # Forward pass
+            #     output_img = model(sino_noisy)
+            
+            # loss_value = loss_fn(output_img.float(), img_clean)
+
+            # if not torch.isfinite(loss_value):
+            #     bad_batches += 1
+            #     continue
+
+            # # Backward pass
+            # scaler.scale(loss_value).backward()
+
+            # # Gradient norm clipping - unscale before clipping, so max_norm applies to the true gradients
+            # scaler.unscale_(optimizer)
+            # grad_norm = clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
  
-            scale = scaler.get_scale()
-            scaler.step(optimizer)
-            scaler.update()
+            # scale = scaler.get_scale()
+            # scaler.step(optimizer)
+            # scaler.update()
 
-            # Optionally update the learning rate
-            if not scale > scaler.get_scale():
-                lr_scheduler.step()
-            if not torch.isfinite(grad_norm):
-                bad_batches += 1
+            # # Optionally update the learning rate
+            # if not scale > scaler.get_scale():
+            #     lr_scheduler.step()
+            # if not torch.isfinite(grad_norm):
+            #     bad_batches += 1
 
-            running_loss += loss_value.item()
-            n_good += 1
+            # running_loss += loss_value.item()
+            # n_good += 1
         
         running_loss /= max(n_good, 1)  # divide by n_good to ignore bad batches
         if bad_batches:
@@ -359,8 +394,10 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         history["val_psnr"].append(val_psnr)
         history["val_ssim"].append(val_ssim)
 
+        peak = torch.cuda.max_memory_allocated() / 1e9
+        reserved = torch.cuda.max_memory_reserved() / 1e9
         logger.info(f"Epoch {epoch + 1}/{args.epochs} - train {running_loss:.3e} | val {val_loss:.3e} | "
-                            f"PSNR {val_psnr:.2f} | SSIM {val_ssim:.3f} {get_vram()}")
+                            f"PSNR {val_psnr:.2f} | SSIM {val_ssim:.3f} {get_vram()} | peak {peak:.2f} GB (reserved {reserved:.2f} GB)")
 
         if val_loss < best_val:
             best_val = val_loss
@@ -523,7 +560,7 @@ if __name__ == "__main__":
     val_set = PooledEllipsoids(val_pool, scan.proj, data_device, N_IMGS_VAL, noise_interval=NOISE_INTERVAL,
                                blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed + 1000, fixed=True)
 
-    train_loader = DataLoader(train_set, batch_size=BATCH_SIZE, shuffle=False)
+    train_loader = DataLoader(train_set, batch_size=BATCH_SIZE // ACCUM_STEPS, shuffle=False)
     val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False)
  
     for exp in experiments:

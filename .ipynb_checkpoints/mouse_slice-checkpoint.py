@@ -1,0 +1,158 @@
+"""
+Mouse sinogram (sino40min.sino.mnc) reconstructed by every trained LPD model, the same way
+Simone does it in chapter_results_1.ipynb:
+ 
+    sinogram  nibabel -> torchvision resize to (111 radial, 210 views) -> (R, V, P)   [load_miniPET_sino]
+    image     slice SLICE_TO_PLOT = 17 of the (W, D, H) volume, grey scale (0, 1.5)
+    GT        data/GT.mnc via load_miniPET_img (optional, if the file exists)
+ 
+The only difference: the models were trained on MiniPETSlab (--slab_rings rings), so the
+35-plane sinogram is cut to the slab of planes centred on the plotted slice, and the models
+(and MLEM) reconstruct only that slab. With max ring difference 0 every plane is one ring,
+so plane p of the file is ring p, and slice 17 of the full volume is slice 17 - start of the slab.
+ 
+Usage (from the project root):
+    python mouse_slice.py --slab_rings 12
+    python mouse_slice.py --slab_rings 12 --img data/GT.mnc --weights best
+"""
+import argparse
+import os
+import re
+import sys
+import warnings
+warnings.filterwarnings("ignore", message="Sparse invariant checks")
+ 
+import array_api_compat.torch as xp
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import nibabel as nib
+import numpy as np
+import torch
+import torchvision.transforms.functional as TF
+from einops import rearrange
+from loguru import logger
+ 
+sys.path.append(os.getcwd())
+ 
+from analysis_lpd import find_runs, load_states          # your analysis script (analyze_lpd.py renamed)
+from lpd_training import build_model
+from utils.scanners import MiniPETSlabScanner
+ 
+ 
+# --------------------------------------------------------------------------- #
+# Simone's loaders (utils/data.py), unchanged
+# --------------------------------------------------------------------------- #
+def load_miniPET_sino(device, file_path):
+    sino = torch.Tensor(nib.load(file_path).get_fdata()).to(device)
+    sino_resized = TF.resize(sino, [111, 210])
+    return rearrange(sino_resized, "a b c -> b c a")                     # (R, V, P)
+ 
+ 
+def load_miniPET_img(device, file_path):
+    img = torch.Tensor(nib.load(file_path).get_fdata() / 1000).to(device)
+    img = TF.resize(img, [147, 147])
+    img = TF.rotate(img, angle=-15)
+    center_crop_size = 135
+    img = TF.center_crop(img, output_size=[center_crop_size, center_crop_size])
+    margin = (147 - center_crop_size) // 2
+    img = TF.pad(img, padding=[margin, margin, margin, margin])
+    img = torch.flip(img, [1, 2])
+    return rearrange(img, "a b c -> b a c")                              # (W, D, H)
+ 
+ 
+@torch.no_grad()
+def mlem(proj, y, n_iter, eps=1e-8):
+    """Plain MLEM on the sinogram (no gap mask, as in Simone's pipeline); x_0 = 1."""
+    y = torch.clamp_min(y, 0).float()
+    sens = proj.adjoint(torch.ones_like(y))
+    x = torch.ones(tuple(proj.in_shape), device=y.device, dtype=y.dtype)
+    for _ in range(n_iter):
+        x = x * proj.adjoint(y / (proj(x) + eps)) / (sens + eps)
+    return x
+ 
+ 
+def graph_norm_of(name):
+    """GroupNorm groups of a run, from its folder name (..._gn8...); 0 = none."""
+    m = re.search(r"_gn(\d+)", name)
+    return int(m.group(1)) if m else 0
+ 
+ 
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--sino", default="sino40min.sino.mnc")
+    p.add_argument("--img", default="data/GT.mnc", help="reference image (skipped if the file is missing)")
+    p.add_argument("--slab_rings", type=int, default=12, help="rings of the MiniPETSlab the models were trained on")
+    p.add_argument("--slice", type=int, default=17, help="slice of the full 35-ring volume to show (Simone: 17)")
+    p.add_argument("--weights", default="final", choices=["final", "best"])
+    p.add_argument("--only", nargs="*", default=None, help="run folder names to include")
+    p.add_argument("--mlem_iters", type=int, default=30, help="0 = no MLEM panel")
+    p.add_argument("--clim", type=float, default=1.5, help="grey-scale max (Simone: 1.5 for the mouse)")
+    p.add_argument("--cols", type=int, default=4)
+    args = p.parse_args()
+ 
+    logger.remove(); logger.add(sys.stderr, level="WARNING")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+ 
+    # ---------------- slab scanner and the matching part of the sinogram
+    scan = MiniPETSlabScanner(device, num_rings=args.slab_rings)
+    root = f"outputs/LPD/{scan.tag()}"
+    out_dir = os.path.join(root, "analysis")
+    os.makedirs(out_dir, exist_ok=True)
+ 
+    sino_full = load_miniPET_sino(device, args.sino)                       # (111, 210, 35)
+    n_planes = sino_full.shape[2]
+    k = args.slab_rings
+    start = min(max(args.slice - k // 2, 0), n_planes - k)                  # slab of k planes around the slice
+    sino = sino_full[:, :, start:start + k].contiguous()                    # (111, 210, k)
+    s = args.slice - start                                                  # same slice inside the slab
+    if tuple(sino.shape) != tuple(scan.proj.out_shape):
+        sys.exit(f"slab sinogram {tuple(sino.shape)} != scanner sinogram {tuple(scan.proj.out_shape)}")
+    print(f"Sinogram {tuple(sino_full.shape)} -> planes {start}..{start + k - 1}; "
+          f"slice {args.slice} = slab slice {s}")
+ 
+    panels = []                                                             # (title, 2D image)
+    if args.img and os.path.exists(args.img):
+        gt = load_miniPET_img(device, args.img)
+        panels.append(("Ground truth", gt[:, args.slice, :].cpu().numpy()))
+    else:
+        print(f"No reference image at {args.img}: skipped")
+ 
+    if args.mlem_iters > 0:
+        rec = mlem(scan.proj, sino, args.mlem_iters)
+        panels.append((f"MLEM ({args.mlem_iters} it.)", rec[:, s, :].cpu().numpy()))
+ 
+    # ---------------- every trained model
+    runs = find_runs(root, args.only)
+    states = load_states(runs, args.weights)
+    norm_value = float(scan.proj.norm(xp, str(device))) ** 2
+    volumes = {}
+    for name, exp, _ in runs:
+        if name not in states:
+            continue
+        model = build_model(exp, scan, norm_value, device)
+        model.load_state_dict(states[name]["state"], strict=True)
+        model.eval()
+        with torch.no_grad():
+            out = model(sino[None, None].float())[0]                         # (W, k, H)
+        volumes[name] = out.cpu().numpy()
+        panels.append((name, volumes[name][:, s, :]))
+        print(f"  {name}: done")
+        del model
+        torch.cuda.empty_cache()
+ 
+    np.savez(os.path.join(out_dir, f"mouse_slab{k}_volumes.npz"), **volumes)
+ 
+    # ---------------- figure, as Simone's plot_images: one slice per panel, clim (0, clim)
+    cols = min(args.cols, len(panels))
+    rows = int(np.ceil(len(panels) / cols))
+    fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 3.5 * rows), squeeze=False)
+    for ax, (title, img) in zip(axes.ravel(), panels):
+        ax.imshow(img, cmap="bone", vmin=0, vmax=args.clim)
+        ax.set_title(title, fontsize=10)
+    for ax in axes.ravel():
+        ax.axis("off")
+    fig.tight_layout()
+    path = os.path.join(out_dir, f"mouse_slice{args.slice}_slab{k}.png")
+    fig.savefig(path, dpi=200, bbox_inches="tight")
+    print(f"Saved {path}")

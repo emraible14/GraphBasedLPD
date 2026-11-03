@@ -24,3 +24,4 @@
 2026-11-02 07:30:31 | INFO | Shepp-Logan loss: 0.014283
 2026-11-02 07:41:36 | INFO | Epoch 27/200 - train 1.586e-03 | val 1.642e-03 | PSNR 28.10 | SSIM 0.693 | VRAM: 0.30 GB
 2026-11-02 07:52:39 | INFO | Epoch 28/200 - train 1.615e-03 | val 1.525e-03 | PSNR 28.45 | SSIM 0.792 | VRAM: 0.30 GB
+2026-11-02 08:03:43 | INFO | Epoch 29/200 - train 1.591e-03 | val 1.965e-03 | PSNR 27.22 | SSIM 0.626 | VRAM: 0.30 GB

@@ -1,0 +1,3 @@
+2026-11-02 14:03:32 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/2d_unet2d_s100/20261102_1403_logs.log...
+2026-11-02 14:03:32 | INFO | Experiment Experiment(name='2d_unet2d', primal='UNet2D', dual='UNet2D', graph_mode=None, axial='shift', glm_hidden=32) | epochs 1 | images 500 | device cuda
+2026-11-02 14:03:32 | INFO | Parameters - primal 6,430,851 | dual 6,431,427 | total 12,862,278

@@ -154,7 +154,7 @@ class SampleGroupNorm(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:                    # x: (B, N, C, R)
         B, N, C, R = x.shape
         y = self.gn(x.permute(0, 2, 1, 3).reshape(B, C, N * R))            # stats over (group, N, R)
-        return y.reshape(B, C, N, R).permute(0, 2, 1, 3)
+        return y.reshape(B, C, N, R).permute(0, 2, 1, 3).to(x.dtype)
 
 
 class GLMModule(nn.Module):

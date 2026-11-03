@@ -1,0 +1,20 @@
+2026-11-02 16:05:55 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/2d_glm_local_s100/20261102_1605_logs.log...
+2026-11-02 16:05:55 | INFO | Experiment Experiment(name='2d_glm_local', primal='UNet2D', dual='GLM', graph_mode='local', axial='shift', glm_hidden=32) | epochs 1 | images 500 | device cuda
+2026-11-02 16:05:55 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-11-02 16:05:56 | INFO | SinoGraph[local]: 210 views x 35 planes = 7350 nodes, 14700 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+2026-11-02 16:05:56 | INFO | Parameters - primal 6,430,851 | dual 111,139 | total 6,541,990
+2026-11-02 16:12:47 | ERROR | Experiment 2d_glm_local failed:
+Traceback (most recent call last):
+  File "/home/maia-user/GraphBasedLPD/lpd_training.py", line 565, in <module>
+    train(exp, scan, norm_value, device, data_device, train_loader, val_loader, args)
+  File "/home/maia-user/GraphBasedLPD/lpd_training.py", line 342, in train
+    lr_scheduler.step()
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/optim/lr_scheduler.py", line 282, in step
+    self._update_lr(epoch)
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/optim/lr_scheduler.py", line 288, in _update_lr
+    values = self.get_lr()
+             ^^^^^^^^^^^^^
+  File "/home/maia-user/.conda/envs/graph_lpd_gpu/lib/python3.11/site-packages/torch/optim/lr_scheduler.py", line 2569, in get_lr
+    raise ValueError(
+ValueError: Tried to step 126 times. The specified number of total steps is 125
+

@@ -586,7 +586,7 @@ if __name__ == "__main__":
     # what to evaluate
     parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
     parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
-    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPETSlab", "MiniPET"], choices=SCANNERS,
+    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET"], choices=SCANNERS,
                         help="scanner geometries to evaluate on")
     parser.add_argument("--weights", default="final", choices=["final", "best"])
     parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")

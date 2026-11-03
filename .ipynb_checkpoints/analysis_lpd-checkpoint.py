@@ -64,7 +64,7 @@ sys.path.append(os.getcwd())
 from lpd_training import ALL_EXPERIMENTS, BLUR_SIGMA_MM, PHANTOM_BOX_MM, build_model
 from utils.dataset import RandomEllipsoids
 from utils.scanners import Scanner, MiniPETScanner, MiniPETSlabScanner, SmallPETScanner
-from utils.training_utils import blur_mm, central_direct_plane, make_shepp_logan_mm
+from utils.training_utils import central_direct_plane, get_shepp_logan_sino
 
 SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab"]
 CACHE_VERSION = 2          # bump when the evaluation data changes; old caches are then ignored
@@ -304,12 +304,6 @@ def poisson_noise(sino, level, seed, device):
     return torch.poisson(s / level, generator=gen) * level
 
 
-def make_shepp_logan(scan, data_device):
-    """Blurred 3D Shepp-Logan (W, D, H) in physical units, as in training (same object on every scanner)."""
-    img = make_shepp_logan_mm(scan, PHANTOM_BOX_MM).float().to(data_device)
-    return blur_mm(img, scan.VOXEL_SIZE, BLUR_SIGMA_MM)
-
-
 def sparse_sinogram(sino_clean, num_lors, seed, device):
     """Sample num_lors LORs with probability ~ Poisson(A x) (as generate_lors_from_image) and
     histogram them back into a sinogram. Scaled by sum(A x) / num_lors so its expectation matches
@@ -393,8 +387,7 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
         res["sweep"] = {"levels": levels, "models": {}, "mlem": None}
 
     if "sl" in parts or "sparse" in parts:
-        sl_img = make_shepp_logan(scan, data_device)
-        sl_sino = scan.proj(sl_img).float()
+        sl_sino, _, sl_img = get_shepp_logan_sino(scan, device=data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
         sl_inputs = {}                                               # key -> (sinogram, title)
         if "sl" in parts:
             sl_inputs["sl"] = (poisson_noise(sl_sino, args.sl_noise, args.seed, data_device),
@@ -593,7 +586,7 @@ if __name__ == "__main__":
     # what to evaluate
     parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
     parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
-    parser.add_argument("--scans", nargs="+", default=["SmallPET", "MiniPETSlab", "MiniPET"], choices=SCANNERS,
+    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET"], choices=SCANNERS,
                         help="scanner geometries to evaluate on")
     parser.add_argument("--weights", default="final", choices=["final", "best"])
     parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")

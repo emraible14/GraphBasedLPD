@@ -1,8 +1,9 @@
 method,weights,epoch,input_factor,rel_resid,deviance,bias
-MLEM,,,1,0.137037,4.19678,0.971363
-2d_glm_local_s100,final,,1,0.147777,56.4249,1.01431
-2d_gunet_local_s100,resume,15,1,0.208765,225.22,1.11672
-3d_glm_shift_s100,final,,1,0.134919,24.5264,0.980405
-3d_gunet_shift_s100,final,,1,0.127763,50.429,1.00663
-3d_unet3d_s100,final,,1,0.142761,12.9039,0.963534
-3d_glm64_shift_s100,final,,1,0.129556,41.477,0.982109
+MLEM,,,1,0.137856,4.55203,0.973598
+2d_glm_local_s100,final,,1,0.14803,50.9687,0.990096
+2d_gunet_local_s100,resume,29,1,0.148256,43.6898,0.95996
+2d_unet2d_s100,final,,1,0.157573,39.7149,0.918116
+3d_glm_shift_s100,final,,1,0.152978,46.1005,0.951392
+3d_gunet_shift_s100,final,,1,0.128266,14.9603,0.985703
+3d_unet3d_s100,final,,1,0.159443,20.2082,0.939369
+3d_glm64_shift_s100,final,,1,0.141057,16.0838,0.955361

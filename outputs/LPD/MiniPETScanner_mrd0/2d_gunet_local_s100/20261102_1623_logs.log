@@ -1,0 +1,12 @@
+2026-11-02 16:23:05 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/2d_gunet_local_s100/20261102_1623_logs.log...
+2026-11-02 16:23:05 | INFO | Experiment Experiment(name='2d_gunet_local', primal='UNet2D', dual='GUNet', graph_mode='local', axial='shift', glm_hidden=32) | epochs 1 | images 500 | device cuda
+2026-11-02 16:23:05 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-11-02 16:23:05 | INFO | SinoHierarchy: 3 pooling levels, views only
+  L0: SinoGraph[local]: 210 views x 35 planes = 7350 nodes, 14700 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+  L1: SinoGraph[local@L1]: 105 views x 35 planes = 3675 nodes, 7350 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 1.000-1.000
+  L2: SinoGraph[local@L2]: 53 views x 35 planes = 1855 nodes, 3710 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 0.998-0.999
+  L3: SinoGraph[local@L3]: 27 views x 35 planes = 945 nodes, 1890 edges (70 wrap, flip_shift=2), in-degree 2-2, weights 0.993-0.997
+2026-11-02 16:23:05 | INFO | Parameters - primal 6,430,851 | dual 6,331,139 | total 12,761,990
+2026-11-02 16:53:52 | INFO | Epoch 1/1 - train 1.606e-02 | val 2.636e-03 | PSNR 25.68 | SSIM 0.487 | VRAM: 0.21 GB
+2026-11-02 16:53:54 | INFO | Shepp-Logan loss: 0.025063
+2026-11-02 16:53:56 | INFO | Done. Best val loss 2.636e-03
