@@ -19,7 +19,7 @@ sys.path.append(os.getcwd())
 import matplotlib.pyplot as plt
 from utils.scanners import Scanner, MiniPETScanner
 from utils.plots import plot_img, plot_sino
-from utils.graph_builder import GraphBuilder
+from old_code.graph_builder import GraphBuilder
 from models.glm import GLMNetwork
 from torch.utils.data import DataLoader
 from torch.nn.utils import clip_grad_norm_
