@@ -44,6 +44,8 @@ import torch
 
 sys.path.append(os.getcwd())
 
+from utils.scanners import Scanner, MiniPETScanner, SmallPETScanner
+
 THRESHOLDS = (0.01, 0.05, 0.10, 0.20, 0.50)
 DEFAULT_THRESHOLD = 0.05
 DEFAULT_STRIDE = 6          # impulses per projection: every 6th bin (~7 mm apart on SmallPET)
@@ -58,13 +60,21 @@ def default_view(scan) -> int:
 
 
 def plane_rings(scan):
-    """Ring indices (a, b) and axial centre z_c (mm) of every plane, and the ring pitch (mm)."""
+    """Get geometry of each plane from LOR descriptor"""
     ld = scan.lor_desc
+
+    # Ring indices (a, b)
     a = torch.as_tensor(ld.start_plane_index).cpu().numpy().astype(int)
     b = torch.as_tensor(ld.end_plane_index).cpu().numpy().astype(int)
+
+    # axial centre z_c (mm) of every plane
     z = torch.as_tensor(scan.scanner.ring_positions).cpu().double().numpy()
+    z_c = 0.5 * (z[a] + z[b])
+
+    # ring pitch (mm)
     pitch = float(np.median(np.diff(np.sort(z))))
-    return a, b, 0.5 * (z[a] + z[b]), pitch
+
+    return a, b, z_c, pitch
 
 
 @torch.no_grad()
@@ -72,29 +82,40 @@ def _aat_plane(scan, view: int, plane: int, bins) -> np.ndarray:
     """(A A^T e)[bins, view, :] for unit impulses at (bins, view, plane), all at once.
     Returns (len(bins), P)."""
     proj = scan.proj
+
+    # Make a sinogram that is zero everywhere except a 1 at (bins, view, plane)
     e = torch.zeros(proj.out_shape, dtype=torch.float32, device=scan.scanner.dev)
     e[bins, view, plane] = 1.0
+
+    # Backproject to get image of single LOR, then forward project that to get LOR overlap in sinogram
     y = torch.as_tensor(proj(proj.adjoint(e)))
+
+    # return overlaps between all planes at bins, view
     return y[bins, view, :].double().cpu().numpy()
 
 
-def compute_plane_coupling(scan, view: int = None, stride: int = DEFAULT_STRIDE,
+def compute_plane_coupling(scan: Scanner, view: int = None, stride: int = DEFAULT_STRIDE,
                            verify: bool = True, progress: bool = True) -> dict:
-    """C[p, p', r] for one view. Impulses are placed in every `stride`-th bin of one plane
+    """Fill C[p, p', r] for one view. Impulses are placed in every `stride`-th bin of one plane
     per projection pair: bins that far apart are parallel LORs that share no voxels, so
     they do not contaminate each other. With verify=True, one plane is also computed one
     bin at a time and the maximum difference is reported."""
     R, V, P = scan.proj.out_shape
-    view = default_view(scan) if view is None else view
+
+    # default to view quarter of the way around
+    view = (V // 4) // 2 * 2 if view is None else view
+
     C = np.zeros((P, P, R))
     t0 = time.time()
     for p in range(P):
         for o in range(stride):
+            # e.g. 0, 6, 12, ... then 1, 7, 13 ... if stride = 6
             rs = np.arange(o, R, stride)
             C[p, :, rs] = _aat_plane(scan, view, p, rs)           # (len(rs), P)
         if progress and (p + 1) % max(1, P // 10) == 0:
             print(f"  plane {p + 1}/{P}  ({time.time() - t0:.0f} s)")
 
+    # check to verify stride speedup doesn't cause contamination in one oblique plane
     err = None
     if verify:
         a, b, _, _ = plane_rings(scan)
@@ -109,22 +130,28 @@ def compute_plane_coupling(scan, view: int = None, stride: int = DEFAULT_STRIDE,
     return dict(C=C, view=view, stride=stride, batch_error=err)
 
 
-def normalise(C: np.ndarray) -> np.ndarray:
-    """Cn[p, p', r] = C[p, p', r] / sqrt(C[p, p, r] C[p', p', r]); 0 where an LOR misses the image."""
-    d = np.einsum("ppr->pr", C)                                     # (P, R) self-coupling
-    den = np.sqrt(d[:, None, :] * d[None, :, :])
-    return np.divide(C, den, out=np.zeros_like(C), where=den > 0)
-
-
 def build_result(scan, raw: dict, max_dz_pitch: float) -> dict:
+    """Bundles C, Cn, the plane geometry, and hits and loos masks into one dictionary"""
     a, b, zc, pitch = plane_rings(scan)
     C = raw["C"]
-    Cn = normalise(C)
+
+    # Normalize raw numbers in C to get correlation between two LOR footprints
+    # Cn[p, p', r] = C[p, p', r] / sqrt(C[p, p, r] C[p', p', r])
+    # 1 where identical footprints, 0 where no shared voxels
+    d = np.einsum("ppr->pr", C)                                     # (P, R) self-coupling
+    den = np.sqrt(d[:, None, :] * d[None, :, :])
+    Cn = np.divide(C, den, out=np.zeros_like(C), where=den > 0)
+
     Cn = 0.5 * (Cn + Cn.transpose(1, 0, 2))                         # remove numerical asymmetry
     P = C.shape[0]
-    hits = np.einsum("ppr->pr", C) > 0                              # (P, R) LOR hits the image
+
+    # (P, R) LOR hits the image
+    hits = d > 0
+
+    # loose = plane pairs whose centres are within ±2 ring pitches (±4 mm), excluding a plane with itself.
     max_dz = max_dz_pitch * pitch
     loose = (np.abs(zc[:, None] - zc[None, :]) <= max_dz + 1e-9) & ~np.eye(P, dtype=bool)
+
     return dict(C=C, Cn=Cn, hits=hits, loose=loose, a=a, b=b, zc=zc, pitch=pitch,
                 max_dz=max_dz, view=raw["view"], stride=raw["stride"],
                 batch_error=np.nan if raw["batch_error"] is None else raw["batch_error"],
@@ -135,13 +162,13 @@ def build_result(scan, raw: dict, max_dz_pitch: float) -> dict:
 # Masks and cache (used by the plane-gate module)
 # --------------------------------------------------------------------------- #
 def loose_mask(pc: dict) -> np.ndarray:
-    """(P, P, R) bool: within max_dz, p' != p, both LORs hit the image."""
+    """Plane pairs p' != p within max_dz range where both LORs hit the image"""
     both = pc["hits"][:, None, :] & pc["hits"][None, :, :]
     return pc["loose"][:, :, None] & both
 
 
 def geometric_mask(pc: dict, threshold: float = DEFAULT_THRESHOLD, within_loose: bool = True) -> np.ndarray:
-    """(P, P, R) bool: Cn >= threshold, p' != p (and inside the loose set, so it is a subset)."""
+    """Plane pairs p' != p inside the loose set where Cn >= threshold"""
     P = pc["Cn"].shape[0]
     m = (pc["Cn"] >= threshold) & ~np.eye(P, dtype=bool)[:, :, None]
     return m & loose_mask(pc) if within_loose else m
@@ -173,6 +200,7 @@ def load_or_compute(scan, view: int = None, cache_dir: str = "outputs/PlaneCoupl
 # Summaries
 # --------------------------------------------------------------------------- #
 def class_name(da: int, db: int) -> str:
+    """Determine how planes are related to each other"""
     if da == db:
         return "shift" if da != 0 else "self"
     if da + db == 0:
@@ -210,6 +238,9 @@ def class_table(pc: dict, threshold: float = DEFAULT_THRESHOLD) -> list:
 
 
 def threshold_table(pc: dict) -> list:
+    """For several thresholds, how large the geometric mask would be
+    candidates per node, the fraction of the loose set kept, and the number of plane pairs. 
+    Outside loose counts coupled pairs that the ±2-pitch range would wrongly exclude."""
     loose = loose_mask(pc)
     nodes = pc["hits"].sum()
     n_loose = loose.sum()
@@ -321,7 +352,6 @@ def plot_all(pc: dict, threshold: float, out_dir: str):
 # Script
 # --------------------------------------------------------------------------- #
 def main():
-    from utils.scanners import MiniPETScanner, SmallPETScanner
 
     p = argparse.ArgumentParser()
     p.add_argument("--scan", default="SmallPET", choices=["SmallPET", "MiniPET"])
