@@ -11,7 +11,7 @@ Families (only the dual changes within a family):
                  3d_glm_learn_loose  views +-8, plane pairs within 4 ring pitches      (Q1)
                  3d_glm_learn_geom   views +-8, plane pairs that share activity        (Q2)
                  3d_glm_learn_grid   MRD 0: views +-8, planes +-3, diagonals +-2 views (Q3)
-             Loss = MSE + edge_l1 * mean(weight / initial weight).
+             Loss = MSE + edge_l1 * sum over edge types (and LPD iterations) of weight / initial weight.
 
 Usage
 -----
@@ -111,7 +111,7 @@ class Experiment:
     plane_min_frac: float = 0.5     # ... at >= this fraction of the bins
     diag_views: int = 0         # diagonal edges (other view AND other plane) up to this many views apart;
                                 # loose / grid: the loose plane pairs, geometric: diagonally coupled pairs
-    edge_l1: float = 1e-4       # sparsity penalty weight (set from the lambda sweep; --edge_l1 overrides)
+    edge_l1: float = 1e-5       # sparsity penalty weight per edge type (set from the lambda sweep; --edge_l1 overrides)
 
 
 EXPERIMENTS = {
@@ -267,7 +267,7 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
 
 
 def edge_penalty(model: nn.Module):
-    """Sum over the LPD iterations of mean(learned weight / initial weight); None without learned graphs."""
+    """Sum over the LPD iterations and edge types of learned weight / initial weight; None without learned graphs."""
     terms = [m.penalty() for m in model.modules() if isinstance(m, LearnedEdgeWeights)]
     return torch.stack(terms).sum() if terms else None
 
@@ -498,7 +498,10 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     tables = edge_tables(model)
     with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
         pickle.dump({"experiment": exp.__dict__, "history": history, "best_val_loss": best_val,
-                     "edge_weights": tables}, f)
+                     "edge_weights": tables,
+                     "edge_init": [d.net.edge_weights.init_weight for d in model.dual_layers
+                                   if isinstance(getattr(d, "net", None), GLMNetwork)
+                                   and d.net.edge_weights is not None]}, f)
     if tables:
         with open(f"{output_path}/{file_name}_edge_weights.txt", "w") as f:
             f.write(format_edges(tables) + "\n")

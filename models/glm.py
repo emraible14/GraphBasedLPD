@@ -220,8 +220,10 @@ class LearnedEdgeWeights(nn.Module):
         return torch.exp(self.log_w.clamp(max=self.MAX_LOG))
 
     def penalty(self) -> torch.Tensor:
-        """Sparsity penalty: mean weight relative to the initial weight (1 at the start)."""
-        return (self.forward() / self.init_weight).mean()
+        """Sparsity penalty: sum over edge types of weight / initial weight (= number of types at
+        the start). A sum, not a mean, so every edge type costs the same in every experiment,
+        whatever the size of its candidate set."""
+        return (self.forward() / self.init_weight).sum()
 
     def table(self) -> dict:
         """{edge type: learned weight} for logging / analysis."""
