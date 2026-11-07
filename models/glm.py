@@ -13,6 +13,40 @@ def _shift_bins(x: torch.Tensor, k: int) -> torch.Tensor:
         return F.pad(x[..., :k], (-k, 0))
     return x
  
+class _SpmmValueGrad(torch.autograd.Function):
+    """out = A @ dense for a sparse A (num_out x M) with edge values w that need gradients
+    (learned edge weights). Same forward as torch.sparse.mm; the backward also returns
+        dw[e] = <d_out[dst_e], dense[src_e]>,
+    computed in chunks of edges so a full per-edge tensor is never stored."""
+
+    CHUNK = 4096        # edges per chunk in backward: ~CHUNK x B*C*R floats of temporary memory
+
+    @staticmethod
+    def forward(ctx, w, dense, edge_index, num_out):
+        src, dst = edge_index                                  # flow source_to_target
+        A = torch.sparse_coo_tensor(torch.stack([dst, src]), w, (num_out, dense.size(0)),
+                                    check_invariants=False).coalesce()
+        ctx.save_for_backward(w, dense, edge_index)
+        ctx.num_out = num_out
+        return torch.sparse.mm(A, dense)
+
+    @staticmethod
+    def backward(ctx, d_out):
+        w, dense, edge_index = ctx.saved_tensors
+        src, dst = edge_index
+        dw = d_dense = None
+        if ctx.needs_input_grad[1]:                            # A^T @ d_out, as torch.sparse.mm
+            At = torch.sparse_coo_tensor(torch.stack([src, dst]), w, (dense.size(0), ctx.num_out),
+                                         check_invariants=False).coalesce()
+            d_dense = torch.sparse.mm(At, d_out)
+        if ctx.needs_input_grad[0]:                            # one dot product per edge, in chunks
+            dw = torch.empty_like(w)
+            for s in range(0, w.numel(), _SpmmValueGrad.CHUNK):
+                e = slice(s, s + _SpmmValueGrad.CHUNK)
+                dw[e] = (d_out[dst[e]] * dense[src[e]]).sum(1)
+        return dw, d_dense, None, None
+
+
 class GraphAggregate(MessagePassing):
     """Parameter-free GCN propagation, D^-1/2 (A + I) D^-1/2 (eq. 14),
     over the node axis of x (B, N, C, R).
@@ -31,6 +65,11 @@ class GraphAggregate(MessagePassing):
     layer), the K wrap sources are flipped once at node level, appended after the N
     real nodes, and the wrap edges are redirected to these extra source rows
     (PyG bipartite form). Only K extra rows of memory; message() becomes plain GCN.
+
+    Learned edge weights (edge_type and type_weight given, see LearnedEdgeWeights): the
+    weight of edge e becomes edge_weight[e] * type_weight[edge_type[e]]. Everything else is
+    the same code (self-loops, gcn_norm, wrap edges); gcn_norm is recomputed every call so
+    gradients reach type_weight, and _spmm then also returns gradients for the edge values.
     """
  
     def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
@@ -69,16 +108,27 @@ class GraphAggregate(MessagePassing):
                                  add_self_loops=False, flow=self.flow, dtype=dtype)
         return edge_index, w, flip
 
-    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0,
+                edge_type=None, type_weight=None):
         # x has shape (B, N, C, R)
         # edge_index has shape [2, E]
+
+        # Learned edge weights: each edge gets the current learned weight of its type
+        learned = type_weight is not None
+        if learned:
+            if self.cached:
+                raise ValueError("cached=True stores fixed weights; use cached=False with learned edge weights")
+            base = (torch.ones(edge_index.size(1), device=edge_index.device) if edge_weight is None
+                    else edge_weight.float())
+            edge_weight = base * type_weight.float()[edge_type]
 
         if self.cached and self._cache is not None:
             # Use cached edge_index and weights when graph is unchanging
             edge_index, w, wrap_src = self._cache
         else:
-            # Normalize 
-            edge_index, w, flip = self._normalize(edge_index, edge_weight, edge_flip, num_nodes=x.size(1), dtype=x.dtype)
+            # Normalize (float32 for learned weights: their gradients go through the degrees)
+            edge_index, w, flip = self._normalize(edge_index, edge_weight, edge_flip, num_nodes=x.size(1),
+                                                  dtype=torch.float32 if learned else x.dtype)
 
             if not bool(flip.any()):
                 # No wrap edges (e.g. plane mode)
@@ -118,7 +168,14 @@ class GraphAggregate(MessagePassing):
         (A^T @ grad) needs only A."""
         B, M, C, R = x_src.shape
         dt = torch.float32 if x_src.dtype in (torch.float16, torch.bfloat16) else x_src.dtype
-        
+
+        if w.requires_grad:
+            # learned edge weights: same matmul, plus gradients w.r.t. the edge values
+            dense = x_src.transpose(0, 1).reshape(M, B * C * R).to(dt)
+            with torch.autocast(device_type=x_src.device.type, enabled=False):
+                out = _SpmmValueGrad.apply(w.to(dt), dense, edge_index, num_out)
+            return out.to(x_src.dtype).reshape(num_out, B, C, R).transpose(0, 1)
+
         key = (num_out, M, dt, edge_index.device)
         if self.cached and getattr(self, "_A", None) is not None and self._A[0] == key:
            A = self._A[1]
@@ -140,6 +197,36 @@ class GraphAggregate(MessagePassing):
     def reset_cache(self):
         self._cache = None
         self._A = None
+
+
+class LearnedEdgeWeights(nn.Module):
+    """One learned positive weight per edge type of a learned SinoGraph (build_learned_graph).
+
+    weight = exp(log_w), initialised to the same value for every type (no type favoured), so
+    that the mean weighted degree of a node equals `init_degree` at the start (about the
+    degree of the hand-set axial graphs). A weight driven towards 0 by the sparsity penalty
+    removes that edge type; the self-loop (weight 1) keeps each node's own signal.
+    """
+
+    MAX_LOG = 3.0        # weights <= e^3 ~ 20 (keeps the normalisation well-conditioned)
+
+    def __init__(self, type_keys, init_weight: float):
+        super().__init__()
+        self.keys = [tuple(k) for k in type_keys]
+        self.init_weight = float(init_weight)
+        self.log_w = nn.Parameter(torch.full((len(self.keys),), math.log(self.init_weight)))
+
+    def forward(self) -> torch.Tensor:
+        return torch.exp(self.log_w.clamp(max=self.MAX_LOG))
+
+    def penalty(self) -> torch.Tensor:
+        """Sparsity penalty: mean weight relative to the initial weight (1 at the start)."""
+        return (self.forward() / self.init_weight).mean()
+
+    def table(self) -> dict:
+        """{edge type: learned weight} for logging / analysis."""
+        w = self.forward().detach().float().cpu().tolist()
+        return {k: v for k, v in zip(self.keys, w)}
 
 
 class SampleGroupNorm(nn.Module):
@@ -174,7 +261,8 @@ class GLMModule(nn.Module):
         self.norm1 = SampleGroupNorm(norm_groups, c_out) if norm_groups else nn.Identity()
         self.relu1 = nn.ReLU()
  
-    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0,
+                edge_type=None, type_weight=None):
         '''
             Args:
                 x: torch.Tensor
@@ -186,6 +274,10 @@ class GLMModule(nn.Module):
                     True on wrap edges (last view -> first view of the ring-swapped plane)
                 flip_shift: int
                     radial shift applied after the flip on wrap edges
+                edge_type: torch.Tensor (E,) long, optional
+                    edge type of every edge (learned graphs only)
+                type_weight: torch.Tensor (T,), optional
+                    learned weight of every edge type (LearnedEdgeWeights); None = fixed weights
         '''
  
         B, N, C, R = x.shape
@@ -195,7 +287,7 @@ class GLMModule(nn.Module):
         x_filtered = self.relu0(self.norm0(x_filtered))
         
         # Message passing step, aggregate from neighbors
-        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift)
+        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight)
  
         # Residual 1D convolutational layer in detector's dimension
         x_refined = self.f1(x_agg.reshape(B * N, -1, R)).reshape(B, N, -1, R)
@@ -212,11 +304,16 @@ class GLMNetwork(nn.Module):
     linear_head=True: every module has c_hidden channels and a 1x1 Conv1d head maps
         to c_out with no activation (unless final_activation is given). Use this
         inside LPD, where the dual network outputs signed updates h <- h + net(.).
+    edge_weights: optional LearnedEdgeWeights. With a learned graph (build_learned_graph),
+        the graph's edge weights are learned: one weight per edge type, shared by all
+        modules of this network.
     """
- 
+
     def __init__(self, c_in=1, c_out=1, c_hidden=16, kernel_size=7, num_modules=3,
-                 linear_head=False, final_activation=None, add_self_loops=True, cached=False, norm_groups=0):
+                 linear_head=False, final_activation=None, add_self_loops=True, cached=False, norm_groups=0,
+                 edge_weights=None):
         super().__init__()
+        self.edge_weights = edge_weights
  
         modules = []
         for i in range(num_modules):
@@ -231,12 +328,19 @@ class GLMNetwork(nn.Module):
         self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
         self.final_activation = final_activation() if final_activation is not None else None
  
-    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0):
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0, edge_type=None):
         B, C, R, V, P = x.shape
         x = x.permute(0, 3, 4, 1, 2).reshape(B, V * P, C, R)
- 
+
+        # learned graph: current weight of every edge type, the same for all modules
+        type_weight = None
+        if edge_type is not None:
+            if self.edge_weights is None:
+                raise ValueError("a learned graph (edge_type) needs GLMNetwork(edge_weights=LearnedEdgeWeights(...))")
+            type_weight = self.edge_weights()
+
         for module in self.glm_modules:
-            x = module(x, edge_index, edge_weight, edge_flip, flip_shift)
+            x = module(x, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight)
  
         if self.head is not None:
             x = self.head(x.reshape(B * V * P, -1, R)).reshape(B, V * P, -1, R)

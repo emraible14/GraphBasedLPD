@@ -50,6 +50,21 @@ node assignment between levels:
           (a, b) and (b, a), so they are their own wrap partner, and coarse axial
           edges join neighbouring planes in z with the same Gaussian weight.
 The radial axis is never pooled, so flip_shift is the same at every level.
+
+Learned graph (build_learned_graph, GLM only)
+---------------------------------------------
+A candidate graph whose edge weights are learned during training instead of set by hand.
+Every edge has a type, and every type one learned weight (models/glm.py LearnedEdgeWeights):
+  ("view", k)            same plane, views k apart (k = 1..angular_range), wrap included
+  ("plane", da, db)      same view, plane (a, b) <-> (a+da, b+db), candidate plane pairs only
+  ("diag", k, da, db)    views k apart AND plane (a, b) -> (a+da, b+db) (k = 1..diag_views;
+                         used for MRD 0 scanners)
+Edges that a symmetry of the scanner maps onto each other share a type: reversing the edge,
+the axial flip (da, db) -> (-da, -db), and the ring swap (da, db) -> (db, da) (plane (a, b)
+at view phi is plane (b, a) at phi + pi). So e.g. interleave (1, 0) and (0, 1) are one type,
+and "next view, plane up" and "next view, plane down" are one type.
+Edge weights are 1 in edge_weight; GraphAggregate multiplies them by the learned type weight
+and recomputes the GCN normalisation every forward.
 """
 import math
 import warnings
@@ -72,29 +87,36 @@ class SinoGraph:
     num_planes: int
     mode: str
     flip_shift: int = 0        # radial shift applied after the flip on wrap edges
- 
+    edge_type: torch.Tensor = None   # (E,) long, learned graphs only: type of each edge
+    type_keys: list = None           # type_keys[t] = what edge type t is, e.g. ("view", 3)
+
     @property
     def num_nodes(self) -> int:
         return self.num_views * self.num_planes
- 
+
     def as_kwargs(self) -> dict:
         """model(x, **graph.as_kwargs())"""
-        return dict(edge_index=self.edge_index, edge_weight=self.edge_weight,
-                    edge_flip=self.edge_flip, flip_shift=self.flip_shift)
+        kw = dict(edge_index=self.edge_index, edge_weight=self.edge_weight,
+                  edge_flip=self.edge_flip, flip_shift=self.flip_shift)
+        if self.edge_type is not None:          # learned graph (GLMNetwork with edge_weights)
+            kw["edge_type"] = self.edge_type
+        return kw
  
     def summary(self) -> str:
         deg = torch.bincount(self.edge_index[1], minlength=self.num_nodes)
         w = self.edge_weight
         wr = f"{float(w.min()):.3f}-{float(w.max()):.3f}" if w.numel() else "n/a"
+        learned = f", {len(self.type_keys)} learned edge types" if self.type_keys is not None else ""
         return (f"SinoGraph[{self.mode}]: {self.num_views} views x {self.num_planes} planes "
                 f"= {self.num_nodes} nodes, {self.edge_index.size(1)} edges "
                 f"({int(self.edge_flip.sum())} wrap, flip_shift={self.flip_shift}), "
-                f"in-degree {int(deg.min())}-{int(deg.max())}, weights {wr}")
+                f"in-degree {int(deg.min())}-{int(deg.max())}, weights {wr}{learned}")
     
     def to(self, device) -> "SinoGraph":
         return replace(self, edge_index=self.edge_index.to(device),
                        edge_weight=self.edge_weight.to(device),
-                       edge_flip=self.edge_flip.to(device))
+                       edge_flip=self.edge_flip.to(device),
+                       edge_type=None if self.edge_type is None else self.edge_type.to(device))
  
  
 # --------------------------------------------------------------------------- #
@@ -222,7 +244,104 @@ def build_graph(scan: Scanner, mode: str = "local", axial: str = "shift",
         flip_shift = wrap_shift(scan)
     return _make_graph(angles, q, axial_edges, mode, flip_shift or 0,
                        scan.scanner.dev, _label(mode, axial))
- 
+
+
+# --------------------------------------------------------------------------- #
+# Learned graph (GLMNetwork with LearnedEdgeWeights)
+# --------------------------------------------------------------------------- #
+def _plane_class(da: int, db: int):
+    """One representative of (da, db) under the scanner symmetries: reversed edge / axial
+    flip (-da, -db) and ring swap (db, da)."""
+    return max((da, db), (-da, -db), (db, da), (-db, -da))
+
+
+def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
+                        diag_views: int = 0, flip_shift: int = None, diag_pairs=None) -> SinoGraph:
+    """Candidate graph for learned edge weights (see the module docstring).
+
+    angular_range: same plane, views 1..angular_range apart. Past the last view an edge wraps
+                   to the ring-swapped plane with edge_flip=True, as the "local" wrap edge.
+    plane_pairs:   (P, P) bool, candidate plane pairs (symmetric, no diagonal), e.g. from
+                   utils.plane_coupling.plane_candidates; None = no plane edges.
+    diag_views:    also connect plane pairs at views 1..diag_views apart.
+    diag_pairs:    optional list of diag_views (P, P) bool masks, one per view offset k:
+                   [p, q] = connect (view v, plane p) to (view v + k, plane q), e.g. from
+                   utils.plane_coupling.diag_candidates; None = use plane_pairs at every k.
+    All edge weights are 1; the learned weight of each edge's type multiplies them."""
+    V, P, start, end, zc, _, _ = _scan_geometry(scan, None)
+    q = _swapped_planes(start, end)
+    if flip_shift is None:
+        flip_shift = wrap_shift(scan)
+    if diag_pairs is not None:
+        diag_views = len(diag_pairs)
+    elif diag_views and plane_pairs is not None:
+        diag_pairs = [plane_pairs] * diag_views
+    if 2 * max(angular_range, diag_views) >= V:
+        raise ValueError(f"angular range {max(angular_range, diag_views)} too large for {V} views")
+
+    src, dst, flip, etype = [], [], [], []
+    keys, lookup = [], {}
+
+    def type_id(key) -> int:
+        if key not in lookup:
+            lookup[key] = len(keys)
+            keys.append(key)
+        return lookup[key]
+
+    def add(a, b, f, t):
+        """Undirected edges a <-> b (1D node-index tensors), wrap flags f (bool tensor), type ids t."""
+        t = torch.as_tensor(t, dtype=torch.long).expand(a.numel())
+        src.extend([a, b]); dst.extend([b, a])
+        flip.extend([f, f]); etype.extend([t, t])
+
+    def step(v, p_target, k):
+        """Node at view v + k of plane p_target; past the last view: wrap to the ring-swapped plane."""
+        vt = v + k
+        wrap = vt >= V
+        pt = torch.where(wrap, q[p_target], p_target)
+        return torch.where(wrap, vt - V, vt) * P + pt, wrap
+
+    v = torch.arange(V)[:, None].expand(V, P).ravel()
+    p = torch.arange(P)[None, :].expand(V, P).ravel()
+
+    # ---- angular edges: same plane, views k apart -----------------------------
+    for k in range(1, angular_range + 1):
+        b, wrap = step(v, p, k)
+        add(v * P + p, b, wrap, type_id(("view", k)))
+
+    vv = torch.arange(V)
+    if plane_pairs is not None:
+        pairs = torch.as_tensor(plane_pairs, dtype=torch.bool).cpu()
+        if not bool((pairs == pairs.T).all()) or bool(pairs.diagonal().any()):
+            raise ValueError("plane_pairs must be symmetric with an empty diagonal")
+
+        # ---- plane edges: same view, candidate plane pairs --------------------
+        for p1, p2 in torch.nonzero(torch.triu(pairs, 1)).tolist():
+            key = ("plane",) + _plane_class(int(start[p2] - start[p1]), int(end[p2] - end[p1]))
+            add(vv * P + p1, vv * P + p2, torch.zeros(V, dtype=torch.bool), type_id(key))
+
+    # ---- diagonal edges: views k apart AND a candidate plane pair -------------
+    for k, dp in enumerate(diag_pairs or [], start=1):
+        dp = torch.as_tensor(dp, dtype=torch.bool).cpu()
+        if bool(dp.diagonal().any()):
+            raise ValueError("diag_pairs must have an empty diagonal (same plane = angular edge)")
+        for p1, p2 in torch.nonzero(dp).tolist():                 # ordered: plane p1 at view v -> p2 at v + k
+            b, wrap = step(vv, torch.full((V,), p2), k)
+            key = ("diag", k) + _plane_class(int(start[p2] - start[p1]), int(end[p2] - end[p1]))
+            add(vv * P + p1, b, wrap, type_id(key))
+
+    edge_index = torch.stack([torch.cat(src), torch.cat(dst)]).long()
+    n_pairs = 0 if plane_pairs is None else int(torch.as_tensor(plane_pairs).sum()) // 2
+    return SinoGraph(
+        edge_index=edge_index.to(scan.scanner.dev),
+        edge_weight=torch.ones(edge_index.size(1), device=scan.scanner.dev),
+        edge_flip=torch.cat(flip).bool().to(scan.scanner.dev),
+        num_views=V, num_planes=P,
+        mode=f"learned(views<=±{angular_range}, {n_pairs} plane pairs, diag<=±{diag_views})",
+        flip_shift=int(flip_shift),
+        edge_type=torch.cat(etype).to(scan.scanner.dev), type_keys=keys,
+    )
+
  
 # --------------------------------------------------------------------------- #
 # Multi-level hierarchy (GUNet)
