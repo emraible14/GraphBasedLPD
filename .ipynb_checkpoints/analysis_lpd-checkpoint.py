@@ -8,6 +8,9 @@ Parts (run all by default, or pick some with flags):
     --val_metrics   validation PSNR and SSIM over training (rows 2d / 3d)   -> val_psnr_ssim.png
     --noise_sweep   MSE / PSNR / SSIM on fixed test images at noise levels 0.1 ... 1.2 (+ MLEM),
                     for every scanner in --scans                          -> noise_sweep_<scanner>.png/.csv
+    --shapes        a few random-ellipsoid test phantoms (as in training) with Poisson noise
+                    (--shapes_noise): rows = phantoms, columns = true image, MLEM and every
+                    model's reconstruction                               -> shapes_recon_<scanner>.png
     --sl            Shepp-Logan phantom with Poisson noise: true / noisy sinogram, true image,
                     MLEM and every model's reconstruction                -> sl_recon_<scanner>.png
     --sparse        Shepp-Logan phantom from a small number of sampled LORs (low-count list-mode
@@ -34,6 +37,7 @@ Usage (from the project root, next to lpd_training.py)
     python analyze_lpd.py                                   # everything, SmallPET + MiniPET
     python analyze_lpd.py --curves --val_metrics            # log-based plots only (fast)
     python analyze_lpd.py --sl --sparse --scans SmallPET
+    python analyze_lpd.py --shapes --n_shapes 4 --shapes_noise 0.8 --scans MiniPETSlab
     python analyze_lpd.py --noise_sweep --n_test 10 --scans MiniPET --batch 1
     python analyze_lpd.py --replot                          # redraw all figures from the cache
     python analyze_lpd.py --train_scan MiniPETSlab --slab_rings 8 --scans MiniPET --batch 1
@@ -386,6 +390,19 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
         noise_seed = lambda j, i: args.test_seed * 100_000 + j * 1_000 + i
         res["sweep"] = {"levels": levels, "models": {}, "mlem": None}
 
+    if "shapes" in parts:
+        # same phantom distribution as training; seed differs from train (0), val (1000) and sweep
+        sh_seed = args.test_seed + 1
+        print(f"[{scan_name}] generating {args.n_shapes} random-shape phantoms (seed {sh_seed}), "
+              f"noise level {args.shapes_noise}")
+        sh_sinos, sh_imgs = make_test_phantoms(scan, data_device, args.n_shapes, sh_seed)
+        sh_noisy = [poisson_noise(sh_sinos[i], args.shapes_noise, sh_seed * 1_000 + i, data_device)
+                    for i in range(args.n_shapes)]
+        res["shapes"] = {"noise": args.shapes_noise, "seed": sh_seed,
+                         "truth": [central(im) for im in sh_imgs],
+                         "inputs": [s[:, :, plane].cpu().numpy() for s in sh_noisy],
+                         "recons": {}, "metrics": {}}
+
     if "sl" in parts or "sparse" in parts:
         sl_sino, _, sl_img = get_shepp_logan_sino(scan, device=data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
         sl_inputs = {}                                               # key -> (sinogram, title)
@@ -412,6 +429,11 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
                                           args.mlem_iters) for i in range(args.n_test)])
                 per_level.append(volume_metrics(recon, sweep_imgs))
             res["sweep"]["mlem"] = {m: np.stack([p[m] for p in per_level]) for m in ("MSE", "PSNR", "SSIM")}
+        if "shapes" in parts:
+            recs = [mlem(scan.proj, s, args.mlem_iters) for s in sh_noisy]
+            res["shapes"]["recons"]["MLEM"] = [central(r) for r in recs]
+            mt = volume_metrics(torch.stack(recs), sh_imgs)
+            res["shapes"]["metrics"]["MLEM"] = [{m: float(mt[m][i]) for m in mt} for i in range(args.n_shapes)]
         if "sl" in parts or "sparse" in parts:
             for k, (s, _) in sl_inputs.items():
                 rec = mlem(scan.proj, s, args.mlem_iters)
@@ -441,6 +463,12 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
                         per_level.append(volume_metrics(torch.cat(outs), sweep_imgs))
                     res["sweep"]["models"][name] = {m: np.stack([p[m] for p in per_level])
                                                     for m in ("MSE", "PSNR", "SSIM")}
+                if "shapes" in parts:
+                    outs = torch.cat([model(s[None, None].to(device).float()).float().cpu() for s in sh_noisy])
+                    res["shapes"]["recons"][name] = [central(o) for o in outs]
+                    mt = volume_metrics(outs, sh_imgs)
+                    res["shapes"]["metrics"][name] = [{m: float(mt[m][i]) for m in mt}
+                                                      for i in range(args.n_shapes)]
                 if "sl" in parts or "sparse" in parts:
                     for k, (s, _) in sl_inputs.items():
                         out = model(s[None, None].to(device).float()).float().cpu()          # (1, W, D, H)
@@ -509,6 +537,43 @@ def write_noise_csv(res, path):
                                 f"{arr[j].mean():.6g}", f"{arr[j].std():.6g}", arr.shape[1]])
 
 
+def plot_shapes(res, runs, path, train_scan, mlem_iters):
+    """Rows = test phantoms; columns = noisy sinogram, true image, MLEM, then every model
+    (2D-primal runs first, then 3D). Same grey scale per row (0 .. true max)."""
+    sh = res.get("shapes")
+    if not sh or not sh["recons"]:
+        return
+    models = [n for g in GROUPS for n, e, _ in runs if group(e) == g and n in sh["recons"]]
+    cols = (["Noisy sinogram", "True image"] + (["MLEM"] if "MLEM" in sh["recons"] else []) + models)
+    n_rows, n_cols = len(sh["truth"]), len(cols)
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(2.5 * n_cols, 2.7 * n_rows + 0.6), squeeze=False)
+    for r in range(n_rows):
+        vmax = max(float(sh["truth"][r].max()), 1e-6)
+        for c, col in enumerate(cols):
+            ax = axes[r, c]
+            if col == "Noisy sinogram":
+                ax.imshow(sh["inputs"][r], cmap="bone", aspect="auto")
+            elif col == "True image":
+                ax.imshow(sh["truth"][r], cmap="bone", vmin=0, vmax=vmax)
+            else:
+                ax.imshow(sh["recons"][col][r], cmap="bone", vmin=0, vmax=vmax)
+                mt = sh["metrics"][col][r]
+                ax.text(0.03, 0.03, f"{mt['PSNR']:.1f} dB · {mt['SSIM']:.3f}", transform=ax.transAxes,
+                        color="white", fontsize=7.5, va="bottom",
+                        bbox=dict(facecolor="black", alpha=0.45, pad=1.5, edgecolor="none"))
+            if r == 0:
+                title = f"MLEM ({mlem_iters} it.)" if col == "MLEM" else col
+                ax.set_title(title, fontsize=9)
+            ax.set_xticks([]); ax.set_yticks([])
+        axes[r, 0].set_ylabel(f"phantom {r}", fontsize=9)
+    fig.suptitle(f"{res['scanner']}: random-shape test phantoms, Poisson noise level {sh['noise']} "
+                 f"(central slice; PSNR · SSIM of the volume; models trained on {train_scan})",
+                 x=0.01, ha="left", fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.5 / fig.get_figheight()))
+    fig.savefig(path, dpi=200)
+    plt.close(fig)
+
+
 def plot_sl_case(res, case_key, runs, path, train_scan, mlem_iters):
     """Top row: true sinogram, input sinogram, true image, MLEM. Then one row per primal group."""
     case = res["sl_cases"].get(case_key)
@@ -565,6 +630,13 @@ def print_summary(res):
             entries["MLEM"] = sw["mlem"]
         for name, r in sorted(entries.items(), key=lambda kv: kv[1]["MSE"].mean()):
             print(f"  {name:28s} {r['MSE'].mean():10.3e} {r['PSNR'].mean():7.2f} {r['SSIM'].mean():6.3f}")
+    sh = res.get("shapes")
+    if sh and sh["metrics"]:
+        print(f"\n[{res['scanner']}] random shapes, noise level {sh['noise']}, mean over {len(sh['truth'])} phantoms:")
+        mean = {n: {m: float(np.mean([d[m] for d in v])) for m in ("MSE", "PSNR", "SSIM")}
+                for n, v in sh["metrics"].items()}
+        for name, mt in sorted(mean.items(), key=lambda kv: kv[1]["MSE"]):
+            print(f"  {name:28s} {mt['MSE']:10.3e} {mt['PSNR']:7.2f} {mt['SSIM']:6.3f}")
     for k, case in res.get("sl_cases", {}).items():
         print(f"\n[{res['scanner']}] {k}: {case['title']}")
         for name, mt in sorted(case["metrics"].items(), key=lambda kv: kv[1]["MSE"]):
@@ -580,6 +652,7 @@ if __name__ == "__main__":
     parser.add_argument("--curves", action="store_true", help="loss curves from the logs")
     parser.add_argument("--val_metrics", action="store_true", help="validation PSNR / SSIM from the logs")
     parser.add_argument("--noise_sweep", action="store_true")
+    parser.add_argument("--shapes", action="store_true", help="random-shape phantoms (Poisson noise), all models")
     parser.add_argument("--sl", action="store_true", help="Shepp-Logan reconstructions (Poisson noise)")
     parser.add_argument("--sparse", action="store_true", help="Shepp-Logan reconstructions (sampled LORs)")
     parser.add_argument("--replot", action="store_true", help="redraw result figures from the cache only")
@@ -598,6 +671,9 @@ if __name__ == "__main__":
     parser.add_argument("--test_seed", type=int, default=5000, help="differs from train (0) and val (1000)")
     parser.add_argument("--batch", type=int, default=4, help="use 1 for MiniPET on a small GPU")
     parser.add_argument("--no_sweep_mlem", action="store_true", help="skip the MLEM line in the noise sweep")
+    # random shapes
+    parser.add_argument("--n_shapes", type=int, default=3, help="random-shape phantoms (rows of the figure)")
+    parser.add_argument("--shapes_noise", type=float, default=0.5, help="Poisson noise level for --shapes")
     # Shepp-Logan
     parser.add_argument("--sl_noise", type=float, default=0.5, help="Poisson noise level for --sl")
     parser.add_argument("--num_lors", type=float, nargs="+", default=[1e4, 1e5, 2e5], help="sampled LORs for --sparse")
@@ -606,12 +682,13 @@ if __name__ == "__main__":
     parser.add_argument("--force_cpu", action="store_true")
     args = parser.parse_args()
 
+    ALL_EVAL = ["noise_sweep", "shapes", "sl", "sparse"]
     log_parts = [p for p in ("curves", "val_metrics") if getattr(args, p)]
-    eval_parts = [p for p in ("noise_sweep", "sl", "sparse") if getattr(args, p)]
+    eval_parts = [p for p in ALL_EVAL if getattr(args, p)]
     if not log_parts and not eval_parts:                     # nothing chosen -> everything
-        log_parts, eval_parts = ["curves", "val_metrics"], ["noise_sweep", "sl", "sparse"]
+        log_parts, eval_parts = ["curves", "val_metrics"], list(ALL_EVAL)
     if args.replot and not eval_parts:
-        eval_parts = ["noise_sweep", "sl", "sparse"]
+        eval_parts = list(ALL_EVAL)
 
     logger.remove(); logger.add(sys.stderr, level="WARNING")      # keep build_model quiet
 
@@ -632,7 +709,7 @@ if __name__ == "__main__":
     elif args.train_scan == 'MiniPETSlab':
         train_scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
     else:
-        print(f"Incorrect scanner {args.train_scan} passed. Defaulting to 'SmallPET'")   
+        print(f"Incorrect scanner {args.train_scan} passed. Defaulting to 'SmallPET'")
         train_scan = SmallPETScanner(data_device)
 
     root = f"outputs/LPD/{train_scan.tag()}"
@@ -697,6 +774,8 @@ if __name__ == "__main__":
         if "noise_sweep" in eval_parts:
             plot_noise_sweep(res, runs, os.path.join(out_dir, f"noise_sweep_{label}.png"), train_label)
             write_noise_csv(res, os.path.join(out_dir, f"noise_sweep_{label}.csv"))
+        if "shapes" in eval_parts:
+            plot_shapes(res, runs, os.path.join(out_dir, f"shapes_recon_{label}.png"), train_label, args.mlem_iters)
         for key in res.get("sl_cases", {}):
             if (key == "sl" and "sl" in eval_parts) or (key.startswith("sparse") and "sparse" in eval_parts):
                 name = "sl_recon" if key == "sl" else f"sl_{key}"

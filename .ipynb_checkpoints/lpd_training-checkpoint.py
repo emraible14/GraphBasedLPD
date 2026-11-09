@@ -6,13 +6,23 @@ Families (only the dual changes within a family):
     3d       UNet3D primal  +  UNet3D | GLM-axial-shift | GUNet-axial-shift
     control  UNet3D primal  +  GUNet-local           (3D primal vs axial graph)
     glm_wide GLM with c_hidden=64, both families     (capacity vs structure)
- 
+    learned  UNet3D primal  +  GLM on a learned graph (sino_graph.build_learned_graph):
+             one learned weight per edge type, per LPD iteration (models/glm.py LearnedEdgeWeights)
+                 3d_glm_learn_loose  views +-8, plane pairs within 4 ring pitches      (Q1)
+                 3d_glm_learn_geom   views +-8, plane pairs that share activity        (Q2)
+                 3d_glm_learn_grid   MRD 0: views +-8, planes +-3, diagonals +-2 views (Q3)
+             Loss = MSE + edge_l1 * sum over edge types (and LPD iterations) of weight / initial weight.
+
 Usage
 -----
     python lpd_training.py --smoke                      # 1 batch fwd/bwd per experiment, no training
     python lpd_training.py --family 2d                  # train one family
     python lpd_training.py --only 3d_gunet_shift        # train one experiment
     python lpd_training.py --family all --mrd 0         # direct planes only
+    python lpd_training.py --only 3d_glm_learn_loose --edge_l1 1e-4 --epochs 20   # lambda sweep
+    python lpd_training.py --only 3d_glm_learn_grid --scan MiniPETSlab
+    python lpd_training.py --smoke --smoke_steps 5 --only 3d_glm_learn_loose 3d_glm_learn_loose_diag
+                                                        # cost of the diagonal edges (time / memory per step)
 """
 import argparse
 import gc
@@ -25,8 +35,8 @@ import time
 import traceback
 import warnings
 warnings.filterwarnings("ignore", message="Sparse invariant checks")
-from dataclasses import dataclass
- 
+from dataclasses import dataclass, replace
+
 import array_api_compat.torch as xp
 from functools import partial
 import matplotlib.pyplot as plt
@@ -40,14 +50,15 @@ from tqdm import tqdm
  
 sys.path.append(os.getcwd())
  
-from models.glm import GLMNetwork
+from models.glm import GLMNetwork, LearnedEdgeWeights
 from models.gunet import GUNet
 from models.lpd import LPD, GraphDual
 from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
 from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
-from utils.sino_graph import build_graph, build_hierarchy, check_wrap
+from utils.sino_graph import build_graph, build_hierarchy, build_learned_graph, check_wrap
+from utils.plane_coupling import diag_candidates, plane_candidates
 from utils.training_utils import central_direct_plane, central_slice_metrics, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
 # --------------------------------------------------------------------------- #
@@ -64,6 +75,11 @@ CKPT_DUAL_ITERS = {"UNet2D": (0, 1), "UNet3D": (0,), "GLM": (0,), "GUNet": (0,)}
 CKPT_PRIMAL_ITERS = {"UNet2D": (0,), "UNet3D": (0,)}
 NORM_GROUPS = 8              # Group size for GroupNorm
 CACHED = False
+EDGE_LR_MULT = 20.0          # learned graphs: the edge weights (a few dozen log-weights) learn this many
+                             # times faster than the networks; at the base rate Adam moves each log-weight
+                             # by ~lr per step, too slow to switch edge types off
+LEARNED_INIT_DEGREE = 3.0    # learned graphs: initial weight chosen so the mean weighted degree is ~3
+                             # (about the local + shift graph), the same weight for every edge type
 
 # Training parameters
 WEIGHT_DECAY: float = 1.0e-2
@@ -90,8 +106,17 @@ class Experiment:
     graph_mode: str = None      # graph duals: "local" | "axial"
     axial: str = "shift"
     glm_hidden: int = 32
- 
- 
+    # learned graph (GLM only); None = hand-set graph from graph_mode / axial
+    learn_graph: str = None     # plane candidates: "loose" | "geometric" | "grid" (MRD 0, adds diagonals)
+    angular_range: int = 8      # angular edges: views 1..angular_range apart (same plane, same bin)
+    plane_dz_pitch: float = 4.0 # plane edges: candidate pairs within this many ring pitches
+    plane_threshold: float = 0.05   # geometric: plane coupling Cn >= threshold ...
+    plane_min_frac: float = 0.5     # ... at >= this fraction of the bins
+    diag_views: int = 0         # diagonal edges (other view AND other plane) up to this many views apart;
+                                # loose / grid: the loose plane pairs, geometric: diagonally coupled pairs
+    edge_l1: float = 1e-5       # sparsity penalty weight per edge type (set from the lambda sweep; --edge_l1 overrides)
+
+
 EXPERIMENTS = {
     "2d": [
         Experiment("2d_glm_local",    "UNet2D", "GLM",   "local"),
@@ -109,6 +134,14 @@ EXPERIMENTS = {
     "glm_wide": [
         Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
         Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
+    ],
+    "learned": [
+        Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
+        Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
+        Experiment("3d_glm_learn_loose_diag", "UNet3D", "GLM", "learned", learn_graph="loose", diag_views=2),
+        Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
+        Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
+                   diag_views=2),
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
@@ -168,13 +201,31 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
         return build_unets(exp.dual, n_iter, dual_in_channels, dual=True)
  
     if exp.dual == "GLM":
-        graph = build_graph(scan, exp.graph_mode, exp.axial).to(device)
+        init_w = None
+        if exp.learn_graph is None:
+            graph = build_graph(scan, exp.graph_mode, exp.axial).to(device)
+        else:
+            # learned graph: candidate edges fixed here, their weights are learned in training
+            pairs, info = plane_candidates(scan, exp.learn_graph, max_dz_pitch=exp.plane_dz_pitch,
+                                           threshold=exp.plane_threshold, min_frac=exp.plane_min_frac)
+            logger.info(info)
+            diag_pairs = None
+            if exp.diag_views > 0:
+                diag_pairs, info = diag_candidates(scan, exp.learn_graph, exp.diag_views,
+                                                   max_dz_pitch=exp.plane_dz_pitch, threshold=exp.plane_threshold,
+                                                   min_frac=exp.plane_min_frac)
+                logger.info(info)
+            graph = build_learned_graph(scan, exp.angular_range, pairs, diag_pairs=diag_pairs).to(device)
+            init_w = LEARNED_INIT_DEGREE * graph.num_nodes / graph.edge_index.size(1)
+            logger.info(f"learned graph: {len(graph.type_keys)} edge types, initial weight {init_w:.4f}")
         logger.info(graph.summary())
         return nn.ModuleList([
             GraphDual(GLMNetwork(c_in=dual_in_channels(i), c_out=1, c_hidden=exp.glm_hidden,
                                  kernel_size=GLM_KERNEL, num_modules=GLM_MODULES,
-                                 linear_head=True, final_activation=None, 
-                                 cached=CACHED, norm_groups=NORM_GROUPS),
+                                 linear_head=True, final_activation=None,
+                                 cached=CACHED, norm_groups=NORM_GROUPS,
+                                 edge_weights=(LearnedEdgeWeights(graph.type_keys, init_w)
+                                               if init_w is not None else None)),
                       graph=graph)
             for i in range(n_iter)
         ])
@@ -218,10 +269,34 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
     return model
 
 
+def edge_penalty(model: nn.Module):
+    """Sum over the LPD iterations and edge types of learned weight / initial weight; None without learned graphs."""
+    terms = [m.penalty() for m in model.modules() if isinstance(m, LearnedEdgeWeights)]
+    return torch.stack(terms).sum() if terms else None
+
+
+def edge_tables(model: LPD) -> list:
+    """Learned edge weights of every LPD iteration: [{edge type: weight}, ...] (empty if none)."""
+    return [d.net.edge_weights.table() for d in model.dual_layers
+            if isinstance(getattr(d, "net", None), GLMNetwork) and d.net.edge_weights is not None]
+
+
+def format_edges(tables: list) -> str:
+    """One row per edge type, one column per LPD iteration (learned weight)."""
+    if not tables:
+        return ""
+    lines = [f"{'edge type':>18} | " + " ".join(f"{'iter ' + str(i):>8}" for i in range(len(tables)))]
+    for k in tables[0]:                       # order of build_learned_graph: views, planes, diagonals
+        lines.append(f"{str(k):>18} | " + " ".join(f"{t[k]:>8.4f}" for t in tables))
+    return "\n".join(lines)
+
+
 def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
 
-    output_path = f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + ("_pre" if args.pretrained_dual0 else "")
+    output_path = (f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + ("_pre" if args.pretrained_dual0 else "")
+                   + (f"_elr{args.edge_lr_mult:g}_l1{exp.edge_l1:g}" if exp.learn_graph is not None else "")
+                   + (f"_diag{exp.diag_views}" if args.diag_views is not None and exp.learn_graph is not None else ""))
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
         return
@@ -241,15 +316,25 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     
 
     # weight decay on >1D weights only (skip biases / norm / scalar alphas)
+    # learned edge weights get their own group: no weight decay, EDGE_LR_MULT x the learning rate
+    edge = [p for m in model.modules() if isinstance(m, LearnedEdgeWeights) for p in m.parameters()]
+    edge_ids = {id(p) for p in edge}
     decay = [p for p in model.parameters() if p.ndim > 1]
-    no_decay = [p for p in model.parameters() if p.ndim <= 1]
+    no_decay = [p for p in model.parameters() if p.ndim <= 1 and id(p) not in edge_ids]
 
-    optimizer = torch.optim.AdamW([
+    groups = [
         {'params': decay, 'weight_decay': WEIGHT_DECAY},
         {'params': no_decay, 'weight_decay': 0}
-    ], lr=LEARNING_RATE)
+    ]
+    max_lrs = [MAX_LR, MAX_LR]
+    if edge:
+        groups.append({'params': edge, 'weight_decay': 0})
+        max_lrs.append(MAX_LR * args.edge_lr_mult)
+        logger.info(f"Edge weights: {sum(p.numel() for p in edge)} parameters, "
+                    f"learning rate x{args.edge_lr_mult:g} (max {MAX_LR * args.edge_lr_mult:.1e})")
+    optimizer = torch.optim.AdamW(groups, lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
-                          max_lr=MAX_LR,
+                          max_lr=max_lrs,
                           steps_per_epoch=math.ceil(len(train_loader) / ACCUM_STEPS),
                           epochs=args.epochs)
 
@@ -322,14 +407,18 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
                 output_img = model(sino_noisy)
             loss_value = loss_fn(output_img.float(), img_clean)
 
+            # sparsity penalty on the learned edge weights (trained on, not logged in running_loss)
+            pen = edge_penalty(model)
+            loss_train = loss_value if pen is None else loss_value + exp.edge_l1 * pen
+
             if torch.isfinite(loss_value):
                 # gradients add up over the micro-batches; / ACCUM_STEPS -> mean over the full batch
-                scaler.scale(loss_value / ACCUM_STEPS).backward()
+                scaler.scale(loss_train / ACCUM_STEPS).backward()
                 running_loss += loss_value.item()
                 n_good += 1
             else:
                 bad_batches += 1
-            del output_img, loss_value
+            del output_img, loss_value, loss_train
 
             # one optimizer step per ACCUM_STEPS micro-batches (and at the end of the epoch)
             if (k + 1) % ACCUM_STEPS == 0 or k + 1 == n_micro:
@@ -405,6 +494,10 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
         if epoch % 5 == 0 or epoch == args.epochs - 1:
             history["sl_loss"].append((epoch, shepp_logan(epoch)))
+            tables = edge_tables(model)
+            if tables:
+                history.setdefault("edge_weights", []).append((epoch, tables))
+                logger.info(f"Learned edge weights at epoch {epoch + 1}:\n{format_edges(tables)}")
 
         tmp = ckpt_path + ".tmp"
         torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
@@ -415,8 +508,17 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
 
     if np.isfinite(history["val_loss"][-1]):
         torch.save(model.state_dict(), f"{output_path}/{file_name}_final_weights.pt")
+    tables = edge_tables(model)
     with open(f"{output_path}/{file_name}_metrics.pkl", "wb") as f:
-        pickle.dump({"experiment": exp.__dict__, "history": history, "best_val_loss": best_val}, f)
+        pickle.dump({"experiment": exp.__dict__, "history": history, "best_val_loss": best_val,
+                     "edge_weights": tables,
+                     "edge_init": [d.net.edge_weights.init_weight for d in model.dual_layers
+                                   if isinstance(getattr(d, "net", None), GLMNetwork)
+                                   and d.net.edge_weights is not None]}, f)
+    if tables:
+        with open(f"{output_path}/{file_name}_edge_weights.txt", "w") as f:
+            f.write(format_edges(tables) + "\n")
+        logger.info(f"Final learned edge weights:\n{format_edges(tables)}")
     logger.info(f"Done. Best val loss {best_val:.3e}")
 
     # clear memory
@@ -451,18 +553,31 @@ def smoke(exp: Experiment, scan, norm_value, device, data_device, args) -> bool:
         if use_amp:
             torch.cuda.reset_peak_memory_stats()
 
-        # one training step
-        t0 = time.time()
-        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
-            out = model(sino)
-            loss = nn.functional.mse_loss(out.float(), img)
-        loss.backward()
-        opt.step()                                           # creates the Adam moments, as in training
-        elapsed = time.time() - t0
+        # training step(s); with --smoke_steps > 1 the first step (warm-up, graph setup) is
+        # reported separately and the rest are averaged
+        times = []
+        for _ in range(max(1, args.smoke_steps)):
+            t0 = time.time()
+            opt.zero_grad(set_to_none=True)
+            with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
+                out = model(sino)
+                loss = nn.functional.mse_loss(out.float(), img)
+            pen = edge_penalty(model)                        # learned graphs: same loss as train()
+            (loss if pen is None else loss + exp.edge_l1 * pen).backward()
+            opt.step()                                       # creates the Adam moments, as in training
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            times.append(time.time() - t0)
+        elapsed = times[0]
 
         assert out.shape == img.shape, f"output {tuple(out.shape)} vs image {tuple(img.shape)}"
         peak = f" | peak {torch.cuda.max_memory_allocated() / 1e9:.2f} GB" if use_amp else ""
-        logger.info(f"SMOKE OK   {exp.name}: loss {loss.item():.3e}, {elapsed:.1f}s step "
+        steady = ""
+        if len(times) > 1:
+            mean = sum(times[1:]) / (len(times) - 1)
+            steady = (f", then {mean:.2f}s/step over {len(times) - 1} steps "
+                      f"(~{mean * N_IMGS / n / 60:.1f} min per epoch of {N_IMGS} images, training steps only)")
+        logger.info(f"SMOKE OK   {exp.name}: loss {loss.item():.3e}, {elapsed:.1f}s first step{steady} "
                     f"(batch {n}){peak}")
         return True
 
@@ -494,9 +609,17 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--smoke", action="store_true", help="one batch forward/backward per experiment, then exit")
     parser.add_argument("--smoke_batch", type=int, default=BATCH_SIZE)
+    parser.add_argument("--smoke_steps", type=int, default=1,
+                        help="training steps per smoke test; > 1 also reports the steady time per step")
+    parser.add_argument("--diag_views", type=int, default=None,
+                        help="override diagonal edges (views apart) of the learned-graph experiments")
     parser.add_argument("--force_cpu", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--pretrained_dual0", default=None)
+    parser.add_argument("--edge_lr_mult", type=float, default=EDGE_LR_MULT,
+                        help="learning-rate multiplier of the learned edge weights")
+    parser.add_argument("--edge_l1", type=float, default=None,
+                        help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
     args = parser.parse_args()
 
     try:
@@ -540,7 +663,13 @@ if __name__ == "__main__":
         experiments = list(ALL_EXPERIMENTS.values())
     else:
         experiments = EXPERIMENTS[args.family]
- 
+    if args.edge_l1 is not None:   # lambda sweep: override the penalty of the learned-graph experiments
+        experiments = [replace(e, edge_l1=args.edge_l1) if e.learn_graph is not None else e
+                       for e in experiments]
+    if args.diag_views is not None:   # e.g. cost tests: --diag_views 1 / 2 / 3
+        experiments = [replace(e, diag_views=args.diag_views) if e.learn_graph is not None else e
+                       for e in experiments]
+
     if args.smoke:
         logger.remove(); logger.add(sys.stderr, level="INFO")
         results = {e.name: smoke(e, scan, norm_value, device, data_device, args) for e in experiments}

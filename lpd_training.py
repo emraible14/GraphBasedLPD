@@ -75,6 +75,9 @@ CKPT_DUAL_ITERS = {"UNet2D": (0, 1), "UNet3D": (0,), "GLM": (0,), "GUNet": (0,)}
 CKPT_PRIMAL_ITERS = {"UNet2D": (0,), "UNet3D": (0,)}
 NORM_GROUPS = 8              # Group size for GroupNorm
 CACHED = False
+EDGE_LR_MULT = 20.0          # learned graphs: the edge weights (a few dozen log-weights) learn this many
+                             # times faster than the networks; at the base rate Adam moves each log-weight
+                             # by ~lr per step, too slow to switch edge types off
 LEARNED_INIT_DEGREE = 3.0    # learned graphs: initial weight chosen so the mean weighted degree is ~3
                              # (about the local + shift graph), the same weight for every edge type
 
@@ -292,7 +295,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     seed_everything(args.seed, device)
 
     output_path = (f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + ("_pre" if args.pretrained_dual0 else "")
-                   + (f"_l1{exp.edge_l1:g}" if exp.learn_graph is not None else "")
+                   + (f"_elr{args.edge_lr_mult:g}_l1{exp.edge_l1:g}" if exp.learn_graph is not None else "")
                    + (f"_diag{exp.diag_views}" if args.diag_views is not None and exp.learn_graph is not None else ""))
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
@@ -313,15 +316,25 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     
 
     # weight decay on >1D weights only (skip biases / norm / scalar alphas)
+    # learned edge weights get their own group: no weight decay, EDGE_LR_MULT x the learning rate
+    edge = [p for m in model.modules() if isinstance(m, LearnedEdgeWeights) for p in m.parameters()]
+    edge_ids = {id(p) for p in edge}
     decay = [p for p in model.parameters() if p.ndim > 1]
-    no_decay = [p for p in model.parameters() if p.ndim <= 1]
+    no_decay = [p for p in model.parameters() if p.ndim <= 1 and id(p) not in edge_ids]
 
-    optimizer = torch.optim.AdamW([
+    groups = [
         {'params': decay, 'weight_decay': WEIGHT_DECAY},
         {'params': no_decay, 'weight_decay': 0}
-    ], lr=LEARNING_RATE)
+    ]
+    max_lrs = [MAX_LR, MAX_LR]
+    if edge:
+        groups.append({'params': edge, 'weight_decay': 0})
+        max_lrs.append(MAX_LR * args.edge_lr_mult)
+        logger.info(f"Edge weights: {sum(p.numel() for p in edge)} parameters, "
+                    f"learning rate x{args.edge_lr_mult:g} (max {MAX_LR * args.edge_lr_mult:.1e})")
+    optimizer = torch.optim.AdamW(groups, lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
-                          max_lr=MAX_LR,
+                          max_lr=max_lrs,
                           steps_per_epoch=math.ceil(len(train_loader) / ACCUM_STEPS),
                           epochs=args.epochs)
 
@@ -603,6 +616,8 @@ if __name__ == "__main__":
     parser.add_argument("--force_cpu", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--pretrained_dual0", default=None)
+    parser.add_argument("--edge_lr_mult", type=float, default=EDGE_LR_MULT,
+                        help="learning-rate multiplier of the learned edge weights")
     parser.add_argument("--edge_l1", type=float, default=None,
                         help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
     args = parser.parse_args()

@@ -1,0 +1,49 @@
+Run: outputs/LPD/SmallPETScanner_mrd2/3d_glm_learn_geom_diag_s1_elr20_l10
+Experiment: 3d_glm_learn_geom_diag (geometric, views <= +-8, diag views 2, edge_l1 0)
+
+Performance (validation set, central slice; SL = Shepp-Logan loss at the last check)
+                                  final val   best val    PSNR   bestP   SSIM   SL loss
+3d_glm_learn_geom_diag            5.309e-04  5.308e-04   33.42   33.43  0.976  2.56e-03
+(no finished runs found for 3d_glm_shift, 3d_unet3d in outputs/LPD/SmallPETScanner_mrd2 with seed 1; see --baseline_seed)
+
+Edge types: weight / initial weight per LPD iteration; edges per node; share of the aggregated signal per iteration; mean coupling Cn
+         edge type |  w it0  w it1  w it2 | edges | sh it0 sh it1 sh it2 |    Cn
+       ('view', 1) |   0.75   1.92   5.60 |   2.0 |   6.8%  17.2%  40.0% |     -
+       ('view', 2) |   0.00   0.00   0.04 |   2.0 |   0.0%   0.0%   0.3% |     -
+       ('view', 3) |   0.00   0.00   0.01 |   2.0 |   0.0%   0.0%   0.1% |     -
+       ('view', 4) |   0.00   0.00   0.01 |   2.0 |   0.0%   0.0%   0.1% |     -
+       ('view', 5) |   0.00   0.00   0.01 |   2.0 |   0.0%   0.0%   0.0% |     -
+       ('view', 6) |   0.00   0.00   0.01 |   2.0 |   0.0%   0.0%   0.1% |     -
+       ('view', 7) |   0.01   0.00   0.01 |   2.0 |   0.0%   0.0%   0.1% |     -
+       ('view', 8) |   0.01   0.00   0.01 |   2.0 |   0.1%   0.0%   0.1% |     -
+   ('plane', 1, 0) |   0.98   0.01   0.01 |   3.1 |  13.7%   0.1%   0.2% | 0.252
+  ('plane', 1, -1) |   0.83   1.50   0.19 |   1.1 |   4.2%   7.6%   0.8% | 0.620
+   ('plane', 2, 0) |   0.04   0.08   0.03 |   0.7 |   0.1%   0.2%   0.1% | 0.104
+  ('plane', 2, -1) |   0.11   0.07   0.01 |   1.4 |   0.7%   0.5%   0.1% | 0.297
+  ('plane', 2, -2) |   0.02   0.01   0.01 |   0.4 |   0.0%   0.0%   0.0% | 0.429
+  ('plane', 3, -1) |   0.53   0.41   0.09 |   0.6 |   1.5%   1.1%   0.2% | 0.273
+ ('diag', 1, 1, 0) |   0.00   0.00   0.01 |   6.2 |   0.1%   0.1%   0.1% | 0.174
+('diag', 1, 1, -1) |   0.01   0.03   0.03 |   2.3 |   0.1%   0.3%   0.2% | 0.541
+ ('diag', 1, 2, 0) |   0.01   0.03   0.02 |   1.4 |   0.1%   0.2%   0.1% | 0.056
+('diag', 1, 2, -1) |   0.00   0.01   0.00 |   2.9 |   0.0%   0.1%   0.1% | 0.228
+('diag', 1, 2, -2) |   0.00   0.00   0.01 |   0.7 |   0.0%   0.0%   0.0% | 0.387
+('diag', 1, 3, -1) |   0.03   0.06   0.04 |   1.2 |   0.2%   0.3%   0.2% | 0.181
+('diag', 2, 1, -1) |   0.00   0.00   0.01 |   2.3 |   0.0%   0.0%   0.1% | 0.426
+ ('diag', 2, 1, 0) |   0.00   0.00   0.01 |   2.9 |   0.0%   0.0%   0.1% | 0.142
+('diag', 2, 2, -1) |   0.00   0.00   0.00 |   2.9 |   0.0%   0.0%   0.0% | 0.141
+('diag', 2, 2, -2) |   0.00   0.00   0.00 |   0.7 |   0.0%   0.0%   0.0% | 0.326
+('diag', 2, 3, -1) |   0.01   0.01   0.02 |   1.2 |   0.0%   0.0%   0.1% | 0.081
+         self-loop |                      |   1.0 |  72.2%  72.0%  57.0% |
+
+Share of the aggregated signal by family (iterations 0 / 1 / 2)
+  angular                7.0% /  17.3% /  40.7%
+  plane (same view)     20.2% /   9.6% /   1.3%
+  diagonal               0.5% /   1.1% /   1.0%
+  self                  72.2% /  72.0% /  57.0%
+
+Rank correlation of learned weight with coupling Cn (plane + diagonal types)
+  iteration 0: Spearman +0.12 over 17 types
+  iteration 1: Spearman +0.21 over 17 types
+  iteration 2: Spearman +0.10 over 17 types
+
+Convergence: largest change of any weight between epochs 191 and 200: x1.00  (settled)
