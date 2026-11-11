@@ -70,6 +70,14 @@ class GraphAggregate(MessagePassing):
     weight of edge e becomes edge_weight[e] * type_weight[edge_type[e]]. Everything else is
     the same code (self-loops, gcn_norm, wrap edges); gcn_norm is recomputed every call so
     gradients reach type_weight, and _spmm then also returns gradients for the edge values.
+
+    K-mapped edges (edge_kmap and kmats given): an edge with edge_kmap[e] = m does not pass
+    its source row bin-to-bin but first maps it through the fixed R x R matrix kmats[m]
+    (target bin <- window of source bins, e.g. the geometric window between views far
+    apart). Like the wrap edges, this is done once per matrix at node level: a mapped copy
+    of all source rows is appended as extra source nodes and the K-mapped edges are
+    redirected to it, so the aggregation itself stays one sparse matmul. Wrap flips are
+    applied first, then the matrix.
     """
  
     def __init__(self, add_self_loops: bool = True, cached: bool = False, use_sparse: bool = True):
@@ -109,7 +117,7 @@ class GraphAggregate(MessagePassing):
         return edge_index, w, flip
 
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0,
-                edge_type=None, type_weight=None):
+                edge_type=None, type_weight=None, edge_kmap=None, kmats=None):
         # x has shape (B, N, C, R)
         # edge_index has shape [2, E]
 
@@ -150,11 +158,22 @@ class GraphAggregate(MessagePassing):
             x_wrap = _shift_bins(x.index_select(1, wrap_src).flip(-1), int(flip_shift))     # (B, K, C, R)
             x_src = torch.cat([x, x_wrap], dim=1)                                           # (B, N+K, C, R)
 
+        if kmats is not None and edge_kmap is not None:
+            # K-mapped edges: one mapped copy of all source rows per matrix, edges redirected to it
+            km = edge_kmap.to(edge_index.device)
+            if self.add_self_loops:                                       # _normalize appended N self-loops
+                km = torch.cat([km, km.new_full((x.size(1),), -1)])
+            M0 = x_src.size(1)
+            mapped = [torch.einsum("bmcr,tr->bmct", x_src, K.to(x_src.dtype)) for K in kmats]
+            x_src = torch.cat([x_src] + mapped, dim=1)                    # (B, M0 * (1 + #K), C, R)
+            src, dst = edge_index
+            edge_index = torch.stack([torch.where(km >= 0, src + (km + 1) * M0, src), dst])
+
         # Propagate messages 
         if self.use_sparse and x.device.type != "mps":
             # sparse matmul instead of PyG propagate to reduce memory
             out = self._spmm(x_src, edge_index, w, x.size(1))
-        elif wrap_src is None:
+        elif x_src is x:
             out = self.propagate(edge_index, x=x, edge_weight=w)
         else:
             out = self.propagate(edge_index, x=(x_src, x), edge_weight=w)
@@ -264,7 +283,7 @@ class GLMModule(nn.Module):
         self.relu1 = nn.ReLU()
  
     def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0,
-                edge_type=None, type_weight=None):
+                edge_type=None, type_weight=None, edge_kmap=None, kmats=None):
         '''
             Args:
                 x: torch.Tensor
@@ -280,6 +299,7 @@ class GLMModule(nn.Module):
                     edge type of every edge (learned graphs only)
                 type_weight: torch.Tensor (T,), optional
                     learned weight of every edge type (LearnedEdgeWeights); None = fixed weights
+                edge_kmap, kmats: optional, K-mapped edges (see GraphAggregate)
         '''
  
         B, N, C, R = x.shape
@@ -289,7 +309,8 @@ class GLMModule(nn.Module):
         x_filtered = self.relu0(self.norm0(x_filtered))
         
         # Message passing step, aggregate from neighbors
-        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight)
+        x_agg = self.agg(x_filtered, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight,
+                         edge_kmap, kmats)
  
         # Residual 1D convolutational layer in detector's dimension
         x_refined = self.f1(x_agg.reshape(B * N, -1, R)).reshape(B, N, -1, R)
@@ -330,7 +351,8 @@ class GLMNetwork(nn.Module):
         self.head = nn.Conv1d(c_hidden, c_out, kernel_size=1) if linear_head else None
         self.final_activation = final_activation() if final_activation is not None else None
  
-    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0, edge_type=None):
+    def forward(self, x, edge_index, edge_weight=None, edge_flip=None, flip_shift=0, edge_type=None,
+                edge_kmap=None, kmats=None):
         B, C, R, V, P = x.shape
         x = x.permute(0, 3, 4, 1, 2).reshape(B, V * P, C, R)
 
@@ -342,7 +364,7 @@ class GLMNetwork(nn.Module):
             type_weight = self.edge_weights()
 
         for module in self.glm_modules:
-            x = module(x, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight)
+            x = module(x, edge_index, edge_weight, edge_flip, flip_shift, edge_type, type_weight, edge_kmap, kmats)
  
         if self.head is not None:
             x = self.head(x.reshape(B * V * P, -1, R)).reshape(B, V * P, -1, R)

@@ -1,10 +1,5 @@
 import array_api_compat.torch as xp
 import torch
-import odl
-from einops import rearrange
-from torchvision.transforms import functional as F
-import numpy as np
-import math
 
 import matplotlib.pyplot as plt
 
@@ -16,7 +11,6 @@ from parallelproj import (
 )
 
 class Scanner:
-
     # just some default param values based on examples in parallelproj
     IMG_WIDTH: int = 40
     IMG_HEIGHT: int = 40
@@ -108,6 +102,7 @@ class MiniPETScanner(Scanner):
     def __init__(self, device):
         super().__init__(device)
 
+
 class SmallPETScanner(Scanner):
     """Small test scanner for comparing graph structures (local / shift / interleave / both)."""
 
@@ -135,6 +130,7 @@ class SmallPETScanner(Scanner):
             self.MAX_RING_DIFFERENCE = max_ring_difference   # instance override, read by Scanner.__init__
         super().__init__(device)
 
+
 class MiniPETSlabScanner(MiniPETScanner):
     """Central axial slab of MiniPET: identical in-plane geometry, ring pitch and voxel size,
     only `num_rings` rings / image slices (MRD 0, so planes are independent)."""
@@ -147,3 +143,15 @@ class MiniPETSlabScanner(MiniPETScanner):
         self.VOXEL_SIZE = MiniPETScanner.VOXEL_SIZE                     # keep the voxel size
         super().__init__(device)
 
+
+def get_scan(scan_type: str, data_device, slab_rings: int = 0): 
+    if scan_type == 'SmallPET':
+        scan = SmallPETScanner(data_device)
+    elif scan_type == 'MiniPET':
+        scan = MiniPETScanner(data_device)
+    elif scan_type == 'MiniPETSlab':
+        scan = MiniPETSlabScanner(data_device, num_rings=slab_rings)
+    else:
+        print(f"Incorrect scanner {scan_type} passed. Defaulting to 'SmallPET'")   
+        scan = SmallPETScanner(data_device)
+    return scan

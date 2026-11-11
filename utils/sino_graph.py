@@ -59,6 +59,9 @@ Every edge has a type, and every type one learned weight (models/glm.py LearnedE
   ("plane", da, db)      same view, plane (a, b) <-> (a+da, b+db), candidate plane pairs only
   ("diag", k, da, db)    views k apart AND plane (a, b) -> (a+da, b+db) (k = 1..diag_views;
                          used for MRD 0 scanners)
+  ("view_K", k)          long-range: same plane, views k apart (k > angular_range), message
+                         mapped through the geometric window K (edge_kmap / kmats)
+  ("view_far", k)        the same long-range edges, passed bin-to-bin (control)
 Edges that a symmetry of the scanner maps onto each other share a type: reversing the edge,
 the axial flip (da, db) -> (-da, -db), and the ring swap (da, db) -> (db, da) (plane (a, b)
 at view phi is plane (b, a) at phi + pi). So e.g. interleave (1, 0) and (0, 1) are one type,
@@ -89,6 +92,8 @@ class SinoGraph:
     flip_shift: int = 0        # radial shift applied after the flip on wrap edges
     edge_type: torch.Tensor = None   # (E,) long, learned graphs only: type of each edge
     type_keys: list = None           # type_keys[t] = what edge type t is, e.g. ("view", 3)
+    edge_kmap: torch.Tensor = None   # (E,) long, K-mapped edges: index into kmats, -1 = bin-to-bin
+    kmats: torch.Tensor = None       # (M, R, R) float, message matrices of the K-mapped edges
 
     @property
     def num_nodes(self) -> int:
@@ -100,6 +105,8 @@ class SinoGraph:
                   edge_flip=self.edge_flip, flip_shift=self.flip_shift)
         if self.edge_type is not None:          # learned graph (GLMNetwork with edge_weights)
             kw["edge_type"] = self.edge_type
+        if self.edge_kmap is not None:          # K-mapped long-range edges
+            kw["edge_kmap"], kw["kmats"] = self.edge_kmap, self.kmats
         return kw
  
     def summary(self) -> str:
@@ -116,7 +123,9 @@ class SinoGraph:
         return replace(self, edge_index=self.edge_index.to(device),
                        edge_weight=self.edge_weight.to(device),
                        edge_flip=self.edge_flip.to(device),
-                       edge_type=None if self.edge_type is None else self.edge_type.to(device))
+                       edge_type=None if self.edge_type is None else self.edge_type.to(device),
+                       edge_kmap=None if self.edge_kmap is None else self.edge_kmap.to(device),
+                       kmats=None if self.kmats is None else self.kmats.to(device))
  
  
 # --------------------------------------------------------------------------- #
@@ -256,7 +265,8 @@ def _plane_class(da: int, db: int):
 
 
 def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
-                        diag_views: int = 0, flip_shift: int = None, diag_pairs=None) -> SinoGraph:
+                        diag_views: int = 0, flip_shift: int = None, diag_pairs=None,
+                        long_range=(), long_range_kinds=("K", "plain")) -> SinoGraph:
     """Candidate graph for learned edge weights (see the module docstring).
 
     angular_range: same plane, views 1..angular_range apart. Past the last view an edge wraps
@@ -267,6 +277,11 @@ def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
     diag_pairs:    optional list of diag_views (P, P) bool masks, one per view offset k:
                    [p, q] = connect (view v, plane p) to (view v + k, plane q), e.g. from
                    utils.plane_coupling.diag_candidates; None = use plane_pairs at every k.
+    long_range:    list of (k, (K_fwd, K_bwd)) for long-range angular edges, views k apart in
+                   the same plane (angular_range < k <= V/2); K_fwd / K_bwd (R, R) map a message
+                   from view v to v + k / from v + k to v (utils.plane_coupling.window_matrices).
+    long_range_kinds: "K" adds them as K-mapped edges ("view_K", k), "plain" as bin-to-bin
+                   edges ("view_far", k); both = the two versions compete in one graph.
     All edge weights are 1; the learned weight of each edge's type multiplies them."""
     V, P, start, end, zc, _, _ = _scan_geometry(scan, None)
     q = _swapped_planes(start, end)
@@ -279,8 +294,9 @@ def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
     if 2 * max(angular_range, diag_views) >= V:
         raise ValueError(f"angular range {max(angular_range, diag_views)} too large for {V} views")
 
-    src, dst, flip, etype = [], [], [], []
+    src, dst, flip, etype, kmap = [], [], [], [], []
     keys, lookup = [], {}
+    kmats = []
 
     def type_id(key) -> int:
         if key not in lookup:
@@ -288,11 +304,13 @@ def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
             keys.append(key)
         return lookup[key]
 
-    def add(a, b, f, t):
-        """Undirected edges a <-> b (1D node-index tensors), wrap flags f (bool tensor), type ids t."""
+    def add(a, b, f, t, km=(-1, -1)):
+        """Undirected edges a <-> b (1D node-index tensors), wrap flags f (bool tensor), type ids t,
+        K-matrix index of a -> b and of b -> a (-1 = bin-to-bin)."""
         t = torch.as_tensor(t, dtype=torch.long).expand(a.numel())
         src.extend([a, b]); dst.extend([b, a])
         flip.extend([f, f]); etype.extend([t, t])
+        kmap.extend([torch.full((a.numel(),), km[0]), torch.full((a.numel(),), km[1])])
 
     def step(v, p_target, k):
         """Node at view v + k of plane p_target; past the last view: wrap to the ring-swapped plane."""
@@ -308,6 +326,21 @@ def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
     for k in range(1, angular_range + 1):
         b, wrap = step(v, p, k)
         add(v * P + p, b, wrap, type_id(("view", k)))
+
+    # ---- long-range angular edges: same plane, views k apart -----------------
+    for k, mats in long_range:
+        if not angular_range < k <= V // 2:
+            raise ValueError(f"long-range offset {k} must be in {angular_range + 1}..{V // 2}")
+        sel = v < V - k if 2 * k == V else torch.ones_like(v, dtype=torch.bool)   # half a turn: once
+        b, wrap = step(v[sel], p[sel], k)
+        a = v[sel] * P + p[sel]
+        if "K" in long_range_kinds:
+            m = len(kmats)
+            kmats.extend([torch.as_tensor(mats[0], dtype=torch.float32),
+                          torch.as_tensor(mats[1], dtype=torch.float32)])
+            add(a, b, wrap, type_id(("view_K", k)), km=(m, m + 1))    # a -> b: forward, b -> a: backward
+        if "plain" in long_range_kinds:
+            add(a, b, wrap, type_id(("view_far", k)))
 
     vv = torch.arange(V)
     if plane_pairs is not None:
@@ -337,9 +370,13 @@ def build_learned_graph(scan: Scanner, angular_range: int = 8, plane_pairs=None,
         edge_weight=torch.ones(edge_index.size(1), device=scan.scanner.dev),
         edge_flip=torch.cat(flip).bool().to(scan.scanner.dev),
         num_views=V, num_planes=P,
-        mode=f"learned(views<=±{angular_range}, {n_pairs} plane pairs, diag<=±{diag_views})",
+        mode=(f"learned(views<=±{angular_range}, {n_pairs} plane pairs, diag<=±{diag_views}"
+              + (f", long-range {[k for k, _ in long_range]} {'+'.join(long_range_kinds)}" if long_range else "")
+              + ")"),
         flip_shift=int(flip_shift),
         edge_type=torch.cat(etype).to(scan.scanner.dev), type_keys=keys,
+        edge_kmap=torch.cat(kmap).long().to(scan.scanner.dev) if kmats else None,
+        kmats=torch.stack(kmats).to(scan.scanner.dev) if kmats else None,
     )
 
  
