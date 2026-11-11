@@ -294,7 +294,8 @@ def format_edges(tables: list) -> str:
 def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train_loader, val_loader, args):
     seed_everything(args.seed, device)
 
-    output_path = (f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + ("_pre" if args.pretrained_dual0 else "")
+    output_path = (f"outputs/LPD/{scan.tag()}/{exp.name}_s{args.seed}" + args.suffix
+                   + ("_pre" if args.pretrained_dual0 else "")
                    + (f"_elr{args.edge_lr_mult:g}_l1{exp.edge_l1:g}" if exp.learn_graph is not None else "")
                    + (f"_diag{exp.diag_views}" if args.diag_views is not None and exp.learn_graph is not None else ""))
     if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
@@ -308,7 +309,27 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
 
     model = build_model(exp, scan, norm_value, device)
-
+    
+    if args.init_weights:
+        model.load_state_dict(torch.load(args.init_weights, map_location=device), strict=True)
+        logger.info(f"Fine-tuning from {args.init_weights}")
+    gap_mask = None
+    if args.gap_mask:
+        gap_mask = torch.load(args.gap_mask).to(device).bool()             # (R, V)
+        R, V = scan.proj.out_shape[:2]
+        if tuple(gap_mask.shape) != (R, V):
+            raise ValueError(f"gap mask {tuple(gap_mask.shape)} != sinogram {(R, V)}")
+        logger.info(f"Gaps in {args.gap_prob:.0%} of training samples, all validation samples "
+                    f"({100 * (1 - gap_mask.float().mean()):.1f}% of bins)")
+        
+    def add_gaps(sino, prob):
+        """Zero the detector gaps in a fraction prob of the samples; sino (b, 1, R, V, P)."""
+        if gap_mask is None:
+            return sino
+        use = torch.rand(sino.shape[0], device=sino.device) < prob
+        gaps = (~gap_mask)[None, None, :, :, None] & use[:, None, None, None, None]
+        return sino.masked_fill(gaps, 0.0)
+    
     if args.pretrained_dual0:
         state = torch.load(args.pretrained_dual0, map_location=device)
         model.dual_layers[0].net.load_state_dict(state, strict=True)
@@ -326,7 +347,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         {'params': decay, 'weight_decay': WEIGHT_DECAY},
         {'params': no_decay, 'weight_decay': 0}
     ]
-    max_lrs = [MAX_LR, MAX_LR]
+    max_lrs = [LEARNING_RATE, LEARNING_RATE] if args.init_weights else [MAX_LR, MAX_LR]
     if edge:
         groups.append({'params': edge, 'weight_decay': 0})
         max_lrs.append(MAX_LR * args.edge_lr_mult)
@@ -354,7 +375,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         loss = psnr = ssim = 0.0
         for sino, _, img in val_loader:
             img = img.to(device).float()
-            out = model(sino.to(device).float().unsqueeze(1))
+            out = model(add_gaps(sino.to(device).float().unsqueeze(1), 1.0))
             loss += loss_fn(out, img).item()
             p, s = central_slice_metrics(out, img)
             psnr += p; ssim += s
@@ -372,6 +393,14 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         show_lpd_reconstruction(img_sl, x_noisy_sl, out, sino_plane,
                                 f"{output_path}/recon_epoch_{epoch + 1:03d}.png",
                                 f"{exp.name} | epoch {epoch + 1}/{args.epochs} | SL loss {sl_loss:.4e}")
+        if gap_mask is not None:                                  # same phantom, detector gaps zeroed
+            sino_gaps = add_gaps(x_noisy_sl[None, None], 1.0)
+            out_g = model(sino_gaps)
+            sl_loss_g = loss_fn(out_g[0], img_sl).item()
+            logger.info(f"Shepp-Logan loss with gaps = {sl_loss_g:.6f}")
+            show_lpd_reconstruction(img_sl, sino_gaps[0, 0], out_g, sino_plane,
+                                    f"{output_path}/recon_gaps_epoch_{epoch + 1:03d}.png",
+                                    f"{exp.name} | epoch {epoch + 1}/{args.epochs} | gaps | SL loss {sl_loss_g:.4e}")
         return sl_loss
 
     ckpt_path = f"{output_path}/resume.pt"
@@ -401,6 +430,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         n_micro = len(train_loader)
         for k, (sino_noisy, _, img_clean) in enumerate(train_loader):
             sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (b, 1, R, V, P)
+            sino_noisy = add_gaps(sino_noisy, args.gap_prob)                 # gaps added for fine-tuning
             img_clean = img_clean.to(device).float()                         # (b, W, D, H)
 
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
@@ -620,6 +650,10 @@ if __name__ == "__main__":
                         help="learning-rate multiplier of the learned edge weights")
     parser.add_argument("--edge_l1", type=float, default=None,
                         help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
+    parser.add_argument("--init_weights", default=None, help="start from these weights (fine-tuning)")
+    parser.add_argument("--gap_mask", default=None, help="(R, V) bool mask, True = measured (data/gap_mask_minipet.pt)")
+    parser.add_argument("--gap_prob", type=float, default=0.5, help="fraction of training samples with gaps")
+    parser.add_argument("--suffix", default="", help="added to the run folder, e.g. _gaps")
     args = parser.parse_args()
 
     try:

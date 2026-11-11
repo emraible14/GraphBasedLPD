@@ -1,0 +1,5 @@
+2026-11-10 12:38:33 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/3d_unet3d_s100_gaps/20261110_1238_logs.log...
+2026-11-10 12:38:33 | INFO | Experiment Experiment(name='3d_unet3d', primal='UNet3D', dual='UNet3D', graph_mode=None, axial='shift', glm_hidden=32, learn_graph=None, angular_range=8, plane_dz_pitch=4.0, plane_threshold=0.05, plane_min_frac=0.5, diag_views=0, edge_l1=1e-05) | epochs 30 | images 500 | device cuda
+2026-11-10 12:38:34 | INFO | Parameters - primal 19,262,979 | dual 19,264,707 | total 38,527,686
+2026-11-10 12:38:34 | INFO | Fine-tuning from outputs/LPD/MiniPETScanner_mrd0/3d_unet3d_s100/20261106_0336_final_weights.pt
+2026-11-10 12:38:34 | INFO | Gaps in 50% of training samples, all validation samples (40.9% of bins)
