@@ -131,6 +131,25 @@ class SmallPETScanner(Scanner):
         super().__init__(device)
 
 
+class MicroScanner(SmallPETScanner):
+    """SmallPET with finer image and detector sampling; rings and axial geometry unchanged
+    (9 rings, 2 mm pitch, 1 mm axial voxels, so the plane coupling structure is the same).
+    Image 60 x 60 x 17 voxels of 1.33 x 1 x 1.33 mm (same 80 mm field of view).
+    Detector 16 LOR endpoints per polygon side: 192 per ring -> 96 views, radial bins ~0.87 mm."""
+
+    IMG_WIDTH: int = 60
+    IMG_HEIGHT: int = 60
+    IMG_DEPTH: int = 17
+
+    NUM_LOR_ENDPOINTS_PER_SIDE: int = 16          # 192 endpoints/ring -> 96 views
+    LOR_SPACING: float = 2.0                      # ~ side length (2R tan(pi/12) ~ 32 mm) / 16
+    RADIAL_TRIM: int = 41                         # 1 + 192 - 2*41 = 111 radial bins, same ~96 mm
+                                                  # radial coverage as SmallPET (85 bins x 1.13 mm)
+
+    IMG_SHAPE: tuple = (IMG_WIDTH, IMG_DEPTH, IMG_HEIGHT)
+    VOXEL_SIZE: tuple = (80 / IMG_WIDTH, 1.0, 80 / IMG_HEIGHT)
+
+
 class MiniPETSlabScanner(MiniPETScanner):
     """Central axial slab of MiniPET: identical in-plane geometry, ring pitch and voxel size,
     only `num_rings` rings / image slices (MRD 0, so planes are independent)."""

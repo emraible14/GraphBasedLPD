@@ -135,10 +135,10 @@ EXPERIMENTS = {
     # "control": [
     #     Experiment("ctrl_unet3d_gunet_local", "UNet3D", "GUNet", "local"),
     # ],
-    "glm_wide": [
-        Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
-        Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
-    ],
+    # "glm_wide": [
+    #     Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
+    #     Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
+    # ],
     "learned": [
         Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
         Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
@@ -151,7 +151,7 @@ EXPERIMENTS = {
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
-SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab']
+SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab', 'MicroPET']
 
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, title):
@@ -659,7 +659,7 @@ if __name__ == "__main__":
     print(f"Using {device} (projector / data on {data_device})")
 
     scan = get_scan(args.scan, data_device, args.slab_rings)
-    
+
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
 
     if args.only:
