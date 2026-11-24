@@ -10,6 +10,8 @@ from parallelproj import (
     SinogramSpatialAxisOrder,
 )
 
+SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab', 'MicroPET']
+
 class Scanner:
     # just some default param values based on examples in parallelproj
     IMG_WIDTH: int = 40
