@@ -1,7 +1,0 @@
-2026-06-08 14:42:54 | INFO | Saving logs to outputs/GLM_gcn_global/20260608_1442_logs.log...
-2026-06-08 14:42:54 | INFO | Model - GLM gcn global_True - Epochs - 30 - Images - 200 - Pooling - False
-2026-06-08 14:42:54 | INFO | here
-2026-06-08 14:42:54 | INFO | cud available True
-2026-06-08 14:42:55 | INFO | local edges: torch.Size([2, 14700])
-2026-06-08 14:42:55 | INFO | global edges: torch.Size([2, 14280])
-2026-06-08 14:42:55 | INFO | Model number of parameters: 6,771

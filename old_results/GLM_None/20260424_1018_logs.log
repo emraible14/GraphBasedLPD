@@ -1,5 +1,0 @@
-2026-04-24 10:18:37 | INFO | Saving logs to outputs/GLM_None/20260424_1018_logs.log...
-2026-04-24 10:18:37 | INFO | Model - GLM None global_False - Epochs - 30 - Images - 500 - Pooling - False
-2026-04-24 10:18:37 | INFO | local edges: torch.Size([2, 14700])
-2026-04-24 10:18:37 | INFO | global edges: torch.Size([2, 7140])
-2026-04-24 10:18:37 | INFO | Model number of parameters: 5,676

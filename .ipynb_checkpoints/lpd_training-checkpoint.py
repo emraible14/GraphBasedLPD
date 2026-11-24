@@ -11,6 +11,8 @@ Families (only the dual changes within a family):
                  3d_glm_learn_loose  views +-8, plane pairs within 4 ring pitches      (Q1)
                  3d_glm_learn_geom   views +-8, plane pairs that share activity        (Q2)
                  3d_glm_learn_grid   MRD 0: views +-8, planes +-3, diagonals +-2 views (Q3)
+                 3d_glm_learn_all    grid + long-range edges at 45 and 90 degrees, each both
+                                     K-mapped (geometric window) and bin-to-bin (control)
              Loss = MSE + edge_l1 * sum over edge types (and LPD iterations) of weight / initial weight.
 
 Usage
@@ -56,9 +58,9 @@ from models.lpd import LPD, GraphDual
 from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
-from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner
+from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner, get_scan
 from utils.sino_graph import build_graph, build_hierarchy, build_learned_graph, check_wrap
-from utils.plane_coupling import diag_candidates, plane_candidates
+from utils.plane_coupling import diag_candidates, plane_candidates, window_matrices
 from utils.training_utils import central_direct_plane, central_slice_metrics, get_shepp_logan_sino, get_vram, init_logger, seed_everything
 
 # --------------------------------------------------------------------------- #
@@ -71,8 +73,8 @@ UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
 GUNET_CHECKPOINTING = True
-CKPT_DUAL_ITERS = {"UNet2D": (0, 1), "UNet3D": (0,), "GLM": (0,), "GUNet": (0,)}
-CKPT_PRIMAL_ITERS = {"UNet2D": (0,), "UNet3D": (0,)}
+CKPT_DUAL_ITERS = {"UNet2D": (), "UNet3D": (), "GLM": (), "GUNet": ()}
+CKPT_PRIMAL_ITERS = {"UNet2D": (), "UNet3D": ()}
 NORM_GROUPS = 8              # Group size for GroupNorm
 CACHED = False
 EDGE_LR_MULT = 20.0          # learned graphs: the edge weights (a few dozen log-weights) learn this many
@@ -92,7 +94,7 @@ BATCH_SIZE: int = 4            # effective batch (one optimizer step)
 ACCUM_STEPS: int = 2           # micro-batches per step -> micro-batch = BATCH_SIZE // ACCUM_STEPS
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
-POOL_SIZE = 2000
+POOL_SIZE = 5000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
 BLUR_SIGMA_MM: float = 0.7     # isotropic Gaussian blur (mm); FWHM ≈ 1.65 mm, close to the MiniPET-II system resolution
 # Noise and blur parameters
@@ -114,6 +116,8 @@ class Experiment:
     plane_min_frac: float = 0.5     # ... at >= this fraction of the bins
     diag_views: int = 0         # diagonal edges (other view AND other plane) up to this many views apart;
                                 # loose / grid: the loose plane pairs, geometric: diagonally coupled pairs
+    long_range_deg: tuple = ()  # long-range angular edges at these angles (degrees, same plane)
+    long_range_kinds: tuple = ("K", "plain")   # "K": window-mapped messages, "plain": bin-to-bin
     edge_l1: float = 1e-5       # sparsity penalty weight per edge type (set from the lambda sweep; --edge_l1 overrides)
 
 
@@ -131,21 +135,23 @@ EXPERIMENTS = {
     # "control": [
     #     Experiment("ctrl_unet3d_gunet_local", "UNet3D", "GUNet", "local"),
     # ],
-    "glm_wide": [
-        Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
-        Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
-    ],
+    # "glm_wide": [
+    #     Experiment("2d_glm64_local",  "UNet2D", "GLM", "local", glm_hidden=64),
+    #     Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
+    # ],
     "learned": [
-        Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
-        Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
-        Experiment("3d_glm_learn_loose_diag", "UNet3D", "GLM", "learned", learn_graph="loose", diag_views=2),
-        Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
-        Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
-                   diag_views=2),
+        # Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
+        # Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
+        # Experiment("3d_glm_learn_loose_diag", "UNet3D", "GLM", "learned", learn_graph="loose", diag_views=2),
+        # Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
+        # Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
+        #            diag_views=2),
+        Experiment("3d_glm_learn_all",   "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=2.0,
+                   diag_views=0, long_range_deg=(45, 90)),
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
-SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab']
+SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab', 'MicroPET']
 
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, title):
@@ -215,7 +221,16 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
                                                    max_dz_pitch=exp.plane_dz_pitch, threshold=exp.plane_threshold,
                                                    min_frac=exp.plane_min_frac)
                 logger.info(info)
-            graph = build_learned_graph(scan, exp.angular_range, pairs, diag_pairs=diag_pairs).to(device)
+            long_range = []
+            if exp.long_range_deg:
+                V = scan.proj.out_shape[1]
+                for k in sorted({int(round(d / 180 * V)) for d in exp.long_range_deg}):
+                    long_range.append((k, window_matrices(scan, k) if "K" in exp.long_range_kinds else None))
+                logger.info(f"long-range edges: views {[k for k, _ in long_range]} apart "
+                            f"({', '.join(f'{180 * k / V:.1f} deg' for k, _ in long_range)}), "
+                            f"kinds {'+'.join(exp.long_range_kinds)}")
+            graph = build_learned_graph(scan, exp.angular_range, pairs, diag_pairs=diag_pairs,
+                                        long_range=long_range, long_range_kinds=exp.long_range_kinds).to(device)
             init_w = LEARNED_INIT_DEGREE * graph.num_nodes / graph.edge_index.size(1)
             logger.info(f"learned graph: {len(graph.type_keys)} edge types, initial weight {init_w:.4f}")
         logger.info(graph.summary())
@@ -462,42 +477,6 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
                 if not torch.isfinite(grad_norm):
                     bad_batches += 1
                 optimizer.zero_grad(set_to_none=True)
-        # for sino_noisy, _, img_clean in train_loader:
-            # sino_noisy = sino_noisy.to(device).float().unsqueeze(1)          # (B, 1, R, V, P)
-            # img_clean = img_clean.to(device).float()                         # (B, W, D, H)
-
-            # # Zero the parameter gradients
-            # optimizer.zero_grad(set_to_none=True)
-
-            # with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
-            #     # Forward pass
-            #     output_img = model(sino_noisy)
-            
-            # loss_value = loss_fn(output_img.float(), img_clean)
-
-            # if not torch.isfinite(loss_value):
-            #     bad_batches += 1
-            #     continue
-
-            # # Backward pass
-            # scaler.scale(loss_value).backward()
-
-            # # Gradient norm clipping - unscale before clipping, so max_norm applies to the true gradients
-            # scaler.unscale_(optimizer)
-            # grad_norm = clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
- 
-            # scale = scaler.get_scale()
-            # scaler.step(optimizer)
-            # scaler.update()
-
-            # # Optionally update the learning rate
-            # if not scale > scaler.get_scale():
-            #     lr_scheduler.step()
-            # if not torch.isfinite(grad_norm):
-            #     bad_batches += 1
-
-            # running_loss += loss_value.item()
-            # n_good += 1
         
         running_loss /= max(n_good, 1)  # divide by n_good to ignore bad batches
         if bad_batches:
@@ -648,7 +627,7 @@ if __name__ == "__main__":
     parser.add_argument("--pretrained_dual0", default=None)
     parser.add_argument("--edge_lr_mult", type=float, default=EDGE_LR_MULT,
                         help="learning-rate multiplier of the learned edge weights")
-    parser.add_argument("--edge_l1", type=float, default=None,
+    parser.add_argument("--edge_l1", type=float, default=0,
                         help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
     parser.add_argument("--init_weights", default=None, help="start from these weights (fine-tuning)")
     parser.add_argument("--gap_mask", default=None, help="(R, V) bool mask, True = measured (data/gap_mask_minipet.pt)")
@@ -679,15 +658,7 @@ if __name__ == "__main__":
     data_device = torch.device("cpu") if device.type == "mps" else device # scanner, projector, dataset
     print(f"Using {device} (projector / data on {data_device})")
 
-    if args.scan == 'SmallPET':
-        scan = SmallPETScanner(data_device)
-    elif args.scan == 'MiniPET':
-        scan = MiniPETScanner(data_device)
-    elif args.scan == 'MiniPETSlab':
-        scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
-    else:
-        print(f"Incorrect scanner {args.scan} passed. Defaulting to 'SmallPET'")   
-        scan = SmallPETScanner(data_device)
+    scan = get_scan(args.scan, data_device, args.slab_rings)
 
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
 

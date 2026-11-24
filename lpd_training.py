@@ -73,8 +73,8 @@ UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
 GLM_KERNEL, GLM_MODULES = 7, 3
 GUNET_FEATURES, GUNET_KERNEL, GUNET_LEVELS, GUNET_MODULES = 32, 5, 3, 2
 GUNET_CHECKPOINTING = True
-CKPT_DUAL_ITERS = {"UNet2D": (0, 1), "UNet3D": (0,), "GLM": (0,), "GUNet": (0,)}
-CKPT_PRIMAL_ITERS = {"UNet2D": (0,), "UNet3D": (0,)}
+CKPT_DUAL_ITERS = {"UNet2D": (), "UNet3D": (), "GLM": (), "GUNet": ()}
+CKPT_PRIMAL_ITERS = {"UNet2D": (), "UNet3D": ()}
 NORM_GROUPS = 8              # Group size for GroupNorm
 CACHED = False
 EDGE_LR_MULT = 20.0          # learned graphs: the edge weights (a few dozen log-weights) learn this many
@@ -140,14 +140,14 @@ EXPERIMENTS = {
     #     Experiment("3d_glm64_shift",  "UNet3D", "GLM", "axial", glm_hidden=64),
     # ],
     "learned": [
-        Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
-        Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
-        Experiment("3d_glm_learn_loose_diag", "UNet3D", "GLM", "learned", learn_graph="loose", diag_views=2),
-        Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
-        Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
-                   diag_views=2),
+        # Experiment("3d_glm_learn_loose", "UNet3D", "GLM", "learned", learn_graph="loose"),
+        # Experiment("3d_glm_learn_geom",  "UNet3D", "GLM", "learned", learn_graph="geometric"),
+        # Experiment("3d_glm_learn_loose_diag", "UNet3D", "GLM", "learned", learn_graph="loose", diag_views=2),
+        # Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
+        # Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
+        #            diag_views=2),
         Experiment("3d_glm_learn_all",   "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
-                   diag_views=2, long_range_deg=(45, 90)),
+                   diag_views=0, long_range_deg=(45, 90)),
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
@@ -627,7 +627,7 @@ if __name__ == "__main__":
     parser.add_argument("--pretrained_dual0", default=None)
     parser.add_argument("--edge_lr_mult", type=float, default=EDGE_LR_MULT,
                         help="learning-rate multiplier of the learned edge weights")
-    parser.add_argument("--edge_l1", type=float, default=None,
+    parser.add_argument("--edge_l1", type=float, default=0,
                         help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
     parser.add_argument("--init_weights", default=None, help="start from these weights (fine-tuning)")
     parser.add_argument("--gap_mask", default=None, help="(R, V) bool mask, True = measured (data/gap_mask_minipet.pt)")

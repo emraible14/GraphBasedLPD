@@ -1,7 +1,0 @@
-2026-06-29 21:04:38 | INFO | Saving logs to outputs/LPD_GLM/20260629_2104_logs.log...
-2026-06-29 21:04:38 | INFO | Model - LPD GLM - Epochs - 30 - Images - 200
-2026-06-29 21:04:39 | INFO | local edges: torch.Size([2, 14700])
-2026-06-29 21:04:39 | INFO | global edges: torch.Size([2, 14280])
-2026-06-29 21:04:40 | INFO | GLM - number of parameters: 19,283,852
-2026-06-29 21:10:33 | INFO | Epoch 1/30 - loss 4.92e-02; PSNR 15.411; SSIM 0.115
-2026-06-29 21:10:33 | INFO | Shepp-Logan Loss: 0.014867

@@ -131,7 +131,7 @@ class SmallPETScanner(Scanner):
         super().__init__(device)
 
 
-class MicroScanner(SmallPETScanner):
+class MicroPETScanner(SmallPETScanner):
     """SmallPET with finer image and detector sampling; rings and axial geometry unchanged
     (9 rings, 2 mm pitch, 1 mm axial voxels, so the plane coupling structure is the same).
     Image 60 x 60 x 17 voxels of 1.33 x 1 x 1.33 mm (same 80 mm field of view).
@@ -168,6 +168,8 @@ def get_scan(scan_type: str, data_device, slab_rings: int = 0):
         scan = SmallPETScanner(data_device)
     elif scan_type == 'MiniPET':
         scan = MiniPETScanner(data_device)
+    elif scan_type == 'MicroPET':
+        scan = MicroPETScanner(data_device)
     elif scan_type == 'MiniPETSlab':
         scan = MiniPETSlabScanner(data_device, num_rings=slab_rings)
     else:

@@ -67,10 +67,10 @@ sys.path.append(os.getcwd())
 
 from lpd_training import ALL_EXPERIMENTS, BLUR_SIGMA_MM, PHANTOM_BOX_MM, build_model
 from utils.dataset import RandomEllipsoids
-from utils.scanners import Scanner, MiniPETScanner, MiniPETSlabScanner, SmallPETScanner
+from utils.scanners import Scanner, MiniPETScanner, MiniPETSlabScanner, SmallPETScanner, get_scan
 from utils.training_utils import central_direct_plane, get_shepp_logan_sino
 
-SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab"]
+SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab", "MicroPET"]
 CACHE_VERSION = 2          # bump when the evaluation data changes; old caches are then ignored
 
 # --------------------------------------------------------------------------- #
@@ -366,16 +366,7 @@ def data_key():
 # Evaluation for one scanner: every model once, all requested parts
 # --------------------------------------------------------------------------- #
 def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
-    if scan_name == 'SmallPET':
-        scan = SmallPETScanner(data_device)
-    elif scan_name == 'MiniPET':
-        scan = MiniPETScanner(data_device)
-    elif scan_name == 'MiniPETSlab':
-        scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
-    else:
-        print(f"Incorrect scanner {scan_name} passed. Defaulting to 'SmallPET'")
-        scan = SmallPETScanner(data_device)
-
+    scan = get_scan(scan_name, data_device, args.slab_rings)
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
     plane = central_direct_plane(scan)
     res = {"scanner": scan_label(scan_name, args), "plane": plane, "data_key": data_key(),
@@ -659,7 +650,7 @@ if __name__ == "__main__":
     # what to evaluate
     parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
     parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
-    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET"], choices=SCANNERS,
+    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET", "MicroPET"], choices=SCANNERS,
                         help="scanner geometries to evaluate on")
     parser.add_argument("--weights", default="final", choices=["final", "best"])
     parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")
@@ -702,15 +693,7 @@ if __name__ == "__main__":
         device = torch.device("cpu")
     data_device = torch.device("cpu") if device.type == "mps" else device
 
-    if args.train_scan == 'SmallPET':
-        train_scan = SmallPETScanner(data_device)
-    elif args.train_scan == 'MiniPET':
-        train_scan = MiniPETScanner(data_device)
-    elif args.train_scan == 'MiniPETSlab':
-        train_scan = MiniPETSlabScanner(data_device, num_rings=args.slab_rings)
-    else:
-        print(f"Incorrect scanner {args.train_scan} passed. Defaulting to 'SmallPET'")
-        train_scan = SmallPETScanner(data_device)
+    train_scan = get_scan(args.train_scan, data_device, args.slab_rings)
 
     root = f"outputs/LPD/{train_scan.tag()}"
     out_dir = os.path.join(root, "analysis")

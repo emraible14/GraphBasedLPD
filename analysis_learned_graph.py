@@ -44,12 +44,14 @@ def load_metrics(folder):
 
 
 def scanner_from_tag(tag, device):
-    from utils.scanners import MiniPETScanner, MiniPETSlabScanner, SmallPETScanner
+    from utils.scanners import MiniPETScanner, MiniPETSlabScanner, SmallPETScanner, MicroPETScanner
     name, mrd = tag.rsplit("_mrd", 1)
     if name == "SmallPETScanner":
         return SmallPETScanner(device, int(mrd))
     if name == "MiniPETScanner":
         return MiniPETScanner(device)
+    if name == "MicroPETScanner":
+        return MicroPETScanner(device)
     m = re.fullmatch(r"MiniPETSlabScanner(\d+)", name)
     if m:
         return MiniPETSlabScanner(device, num_rings=int(m.group(1)))
