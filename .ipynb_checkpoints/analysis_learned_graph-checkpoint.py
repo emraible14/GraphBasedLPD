@@ -44,12 +44,14 @@ def load_metrics(folder):
 
 
 def scanner_from_tag(tag, device):
-    from utils.scanners import MiniPETScanner, MiniPETSlabScanner, SmallPETScanner
+    from utils.scanners import MiniPETScanner, MiniPETSlabScanner, SmallPETScanner, MicroPETScanner
     name, mrd = tag.rsplit("_mrd", 1)
     if name == "SmallPETScanner":
         return SmallPETScanner(device, int(mrd))
     if name == "MiniPETScanner":
         return MiniPETScanner(device)
+    if name == "MicroPETScanner":
+        return MicroPETScanner(device)
     m = re.fullmatch(r"MiniPETSlabScanner(\d+)", name)
     if m:
         return MiniPETSlabScanner(device, num_rings=int(m.group(1)))
@@ -60,7 +62,7 @@ def rebuild_geometry(scan, exp):
     """Rebuild the run's learned graph (as lpd_training.build_duals) and measure, per edge
     type, the number of edges per node and the mean coupling Cn of its plane pairs."""
     from utils.plane_coupling import (diag_candidates, diag_coupling, load_or_compute,
-                                      plane_candidates, sym_class)
+                                      plane_candidates, sym_class, window_matrices)
     from utils.sino_graph import build_learned_graph
 
     kind = exp["learn_graph"]
@@ -70,7 +72,13 @@ def rebuild_geometry(scan, exp):
     if exp.get("diag_views", 0) > 0:
         diag_pairs, _ = diag_candidates(scan, kind, exp["diag_views"], max_dz_pitch=exp["plane_dz_pitch"],
                                         threshold=exp["plane_threshold"], min_frac=exp["plane_min_frac"])
-    g = build_learned_graph(scan, exp["angular_range"], pairs, diag_pairs=diag_pairs)
+    long_range, kinds = [], tuple(exp.get("long_range_kinds", ("K", "plain")))
+    if exp.get("long_range_deg"):
+        V = scan.proj.out_shape[1]
+        for k in sorted({int(round(d / 180 * V)) for d in exp["long_range_deg"]}):
+            long_range.append((k, window_matrices(scan, k) if "K" in kinds else None))
+    g = build_learned_graph(scan, exp["angular_range"], pairs, diag_pairs=diag_pairs,
+                            long_range=long_range, long_range_kinds=kinds)
     et = np.asarray(g.edge_type.cpu())
     per_node = {k: float((et == t).sum()) / g.num_nodes for t, k in enumerate(g.type_keys)}
 
@@ -188,7 +196,8 @@ def main():
     if per_node:
         L.append(f"{'self-loop':>18} | " + " ".join(f"{'':>6}" for _ in range(n_it)) + f" | {1.0:>5.1f} | "
                  + " ".join(f"{100 * sh[i]['self']:>5.1f}%" for i in range(n_it)) + " |")
-        groups = {"view": "angular", "plane": "plane (same view)", "diag": "diagonal"}
+        groups = {"view": "angular", "plane": "plane (same view)", "diag": "diagonal",
+                  "view_K": "long-range, K-mapped", "view_far": "long-range, bin-to-bin"}
         L += ["", "Share of the aggregated signal by family (iterations " + " / ".join(map(str, range(n_it))) + ")"]
         for fam, name in groups.items():
             fam_keys = [k for k in keys if k[0] == fam]
@@ -196,6 +205,14 @@ def main():
                 L.append(f"  {name:<20} " + " / ".join(f"{100 * sum(sh[i][k] for k in fam_keys):5.1f}%"
                                                      for i in range(n_it)))
         L.append(f"  {'self':<20} " + " / ".join(f"{100 * sh[i]['self']:5.1f}%" for i in range(n_it)))
+
+        far = sorted({k[1] for k in keys if k[0] in ("view_K", "view_far")})
+        if far:
+            L += ["", "Long-range edges: K-mapped vs bin-to-bin share (iterations " + " / ".join(map(str, range(n_it))) + ")"]
+            for k in far:
+                kk, kp = ("view_K", k), ("view_far", k)
+                cell = lambda key: " / ".join(f"{100 * sh[i][key]:5.1f}%" for i in range(n_it)) if key in keys else "n/a"
+                L.append(f"  {k} views apart: K-mapped {cell(kk)}   bin-to-bin {cell(kp)}")
 
         cmp_keys = [k for k in keys if k in coupling]
         if len(cmp_keys) >= 3:
@@ -254,10 +271,12 @@ def main():
         for i, ax in enumerate(axes[0]):
             for j, k in enumerate(keys):
                 ax.plot([e + 1 for e, _ in hist], [t[i][k] / inits[i] for _, t in hist],
-                        color=colours[j % len(colours)], lw=1, alpha=0.8,
-                        ls={"view": "-", "plane": "--", "diag": ":"}[k[0]])
+                        color=colours[j % len(colours)], alpha=0.8,
+                        lw=2 if k[0] == "view_K" else 1,
+                        ls={"view": "-", "plane": "--", "diag": ":", "view_K": "-.", "view_far": "-."}[k[0]])
             ax.set_yscale("log"); ax.set_title(f"iteration {i}"); ax.set_xlabel("epoch")
-        axes[0][0].set_ylabel("weight / initial (solid: view, dashed: plane, dotted: diag)")
+        axes[0][0].set_ylabel("weight / initial (solid: view, dashed: plane, dotted: diag,\n"
+                              "dash-dot: long-range, thick = K-mapped)")
         fig.tight_layout(); fig.savefig(os.path.join(out, "evolution.png"), dpi=200); plt.close(fig)
 
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4))

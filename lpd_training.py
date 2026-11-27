@@ -94,7 +94,7 @@ BATCH_SIZE: int = 4            # effective batch (one optimizer step)
 ACCUM_STEPS: int = 2           # micro-batches per step -> micro-batch = BATCH_SIZE // ACCUM_STEPS
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
-POOL_SIZE = 2000
+POOL_SIZE = 5000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
 BLUR_SIGMA_MM: float = 0.7     # isotropic Gaussian blur (mm); FWHM ≈ 1.65 mm, close to the MiniPET-II system resolution
 # Noise and blur parameters
@@ -130,6 +130,8 @@ EXPERIMENTS = {
     "3d": [
         Experiment("3d_glm_shift",    "UNet3D", "GLM",   "axial"),
         Experiment("3d_gunet_shift",  "UNet3D", "GUNet", "axial"),
+        Experiment("3d_glm_inter",    "UNet3D", "GLM",   "axial",  "interleave"),
+        Experiment("3d_gunet_inter",  "UNet3D", "GUNet", "axial",  "interleave"),
         Experiment("3d_unet3d",       "UNet3D", "UNet3D"),
     ],
     # "control": [

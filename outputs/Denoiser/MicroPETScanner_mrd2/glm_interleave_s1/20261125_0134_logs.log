@@ -1,0 +1,234 @@
+2026-11-25 01:34:18 | INFO | Saving logs to outputs/Denoiser/MicroPETScanner_mrd2/glm_interleave_s1/20261125_0134_logs.log...
+2026-11-25 01:34:18 | INFO | Denoiser Denoiser(name='glm_interleave', model='GLM', graph_mode='plane', axial='interleave', glm_hidden=32) | epochs 100 | images 500 | device cuda
+2026-11-25 01:34:18 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.882, 'adjacent_views': 0.888, 'by_shift': {-4: 5.296, -3: 4.469, -2: 3.605, -1: 2.819, 0: 2.002, 1: 1.327, 2: 0.882, 3: 1.321, 4: 2.003}}
+2026-11-25 01:34:18 | INFO | SinoGraph[plane/interleave]: 96 views x 39 planes = 3744 nodes, 11520 edges (0 wrap, flip_shift=0), in-degree 2-4, weights 0.882-0.882
+2026-11-25 01:34:18 | INFO | Model number of parameters: 36,673
+2026-11-25 01:34:18 | DEBUG | 1/100 - vram | VRAM: 0.02 GB
+2026-11-25 01:35:00 | WARNING | Epoch 1: 6 non-finite batches skipped (loss scale 1024)
+2026-11-25 01:35:04 | INFO | Epoch 1/100 - train 2.819e+01 | val 2.498e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:35:04 | INFO | Shepp-Logan Loss: 60.493328
+2026-11-25 01:35:05 | DEBUG | 2/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:35:50 | INFO | Epoch 2/100 - train 2.137e+01 | val 1.870e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:35:50 | DEBUG | 3/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:36:35 | INFO | Epoch 3/100 - train 1.560e+01 | val 1.604e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:36:35 | DEBUG | 4/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:37:20 | INFO | Epoch 4/100 - train 1.611e+01 | val 1.454e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:37:20 | DEBUG | 5/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:38:05 | INFO | Epoch 5/100 - train 1.290e+01 | val 1.349e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:38:05 | DEBUG | 6/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:38:50 | INFO | Epoch 6/100 - train 1.381e+01 | val 1.180e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:38:50 | INFO | Shepp-Logan Loss: 31.556803
+2026-11-25 01:38:51 | DEBUG | 7/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:39:36 | INFO | Epoch 7/100 - train 1.316e+01 | val 1.051e+01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:39:36 | DEBUG | 8/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:40:22 | INFO | Epoch 8/100 - train 1.015e+01 | val 9.597e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:40:22 | DEBUG | 9/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:41:07 | INFO | Epoch 9/100 - train 1.022e+01 | val 8.733e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:41:07 | DEBUG | 10/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:41:52 | INFO | Epoch 10/100 - train 8.158e+00 | val 7.889e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:41:52 | DEBUG | 11/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:42:38 | INFO | Epoch 11/100 - train 6.588e+00 | val 7.015e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:42:38 | INFO | Shepp-Logan Loss: 18.109051
+2026-11-25 01:42:38 | DEBUG | 12/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:43:24 | INFO | Epoch 12/100 - train 6.190e+00 | val 6.249e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:43:24 | DEBUG | 13/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:44:09 | INFO | Epoch 13/100 - train 5.632e+00 | val 5.424e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:44:09 | DEBUG | 14/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:44:53 | INFO | Epoch 14/100 - train 6.317e+00 | val 4.675e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:44:53 | DEBUG | 15/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:45:38 | INFO | Epoch 15/100 - train 3.197e+00 | val 4.157e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:45:38 | DEBUG | 16/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:46:24 | INFO | Epoch 16/100 - train 4.065e+00 | val 3.535e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:46:24 | INFO | Shepp-Logan Loss: 6.365487
+2026-11-25 01:46:24 | DEBUG | 17/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:47:09 | INFO | Epoch 17/100 - train 3.549e+00 | val 3.090e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:47:09 | DEBUG | 18/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:47:51 | WARNING | Epoch 18: 1 non-finite batches skipped (loss scale 1024)
+2026-11-25 01:47:55 | INFO | Epoch 18/100 - train 4.445e+00 | val 2.704e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:47:55 | DEBUG | 19/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:48:40 | INFO | Epoch 19/100 - train 2.173e+00 | val 2.457e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:48:40 | DEBUG | 20/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:49:25 | INFO | Epoch 20/100 - train 3.426e+00 | val 2.130e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:49:25 | DEBUG | 21/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:50:11 | INFO | Epoch 21/100 - train 1.937e+00 | val 1.894e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:50:11 | INFO | Shepp-Logan Loss: 1.250447
+2026-11-25 01:50:12 | DEBUG | 22/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:50:57 | INFO | Epoch 22/100 - train 2.935e+00 | val 1.627e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:50:57 | DEBUG | 23/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:51:42 | INFO | Epoch 23/100 - train 1.850e+00 | val 1.471e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:51:42 | DEBUG | 24/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:52:27 | INFO | Epoch 24/100 - train 1.297e+00 | val 1.334e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:52:27 | DEBUG | 25/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:53:12 | INFO | Epoch 25/100 - train 1.641e+00 | val 1.202e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:53:12 | DEBUG | 26/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:53:58 | INFO | Epoch 26/100 - train 1.526e+00 | val 1.148e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:53:58 | INFO | Shepp-Logan Loss: 0.481591
+2026-11-25 01:53:59 | DEBUG | 27/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:54:44 | INFO | Epoch 27/100 - train 2.216e+00 | val 1.002e+00 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:54:44 | DEBUG | 28/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:55:29 | INFO | Epoch 28/100 - train 1.783e+00 | val 9.942e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:55:30 | DEBUG | 29/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:56:14 | INFO | Epoch 29/100 - train 1.469e+00 | val 8.068e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:56:14 | DEBUG | 30/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:57:00 | INFO | Epoch 30/100 - train 8.504e-01 | val 6.785e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:57:00 | DEBUG | 31/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:57:45 | INFO | Epoch 31/100 - train 1.307e+00 | val 6.314e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:57:45 | INFO | Shepp-Logan Loss: 0.585427
+2026-11-25 01:57:46 | DEBUG | 32/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:58:30 | INFO | Epoch 32/100 - train 1.140e+00 | val 7.141e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:58:30 | DEBUG | 33/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:59:15 | INFO | Epoch 33/100 - train 1.137e+00 | val 6.479e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 01:59:15 | DEBUG | 34/100 - vram | VRAM: 0.03 GB
+2026-11-25 01:59:57 | WARNING | Epoch 34: 1 non-finite batches skipped (loss scale 1024)
+2026-11-25 02:00:01 | INFO | Epoch 34/100 - train 1.265e+00 | val 4.836e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:00:01 | DEBUG | 35/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:00:46 | INFO | Epoch 35/100 - train 1.028e+00 | val 9.406e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:00:46 | DEBUG | 36/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:01:31 | INFO | Epoch 36/100 - train 6.718e-01 | val 4.825e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:01:31 | INFO | Shepp-Logan Loss: 0.732195
+2026-11-25 02:01:32 | DEBUG | 37/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:02:17 | INFO | Epoch 37/100 - train 5.395e-01 | val 5.219e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:02:17 | DEBUG | 38/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:03:03 | INFO | Epoch 38/100 - train 5.313e-01 | val 3.684e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:03:03 | DEBUG | 39/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:03:44 | WARNING | Epoch 39: 1 non-finite batches skipped (loss scale 512)
+2026-11-25 02:03:48 | INFO | Epoch 39/100 - train 6.784e-01 | val 4.827e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:03:48 | DEBUG | 40/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:04:33 | INFO | Epoch 40/100 - train 8.777e-01 | val 4.191e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:04:33 | DEBUG | 41/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:05:18 | INFO | Epoch 41/100 - train 6.522e-01 | val 3.602e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:05:18 | INFO | Shepp-Logan Loss: 0.300092
+2026-11-25 02:05:19 | DEBUG | 42/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:06:05 | INFO | Epoch 42/100 - train 7.582e-01 | val 3.172e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:06:05 | DEBUG | 43/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:06:49 | INFO | Epoch 43/100 - train 1.041e+00 | val 3.532e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:06:49 | DEBUG | 44/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:07:34 | INFO | Epoch 44/100 - train 5.464e-01 | val 3.260e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:07:34 | DEBUG | 45/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:08:20 | INFO | Epoch 45/100 - train 4.936e-01 | val 2.834e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:08:20 | DEBUG | 46/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:09:05 | INFO | Epoch 46/100 - train 5.867e-01 | val 3.000e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:09:05 | INFO | Shepp-Logan Loss: 0.681308
+2026-11-25 02:09:06 | DEBUG | 47/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:09:51 | INFO | Epoch 47/100 - train 3.766e-01 | val 3.016e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:09:51 | DEBUG | 48/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:10:36 | INFO | Epoch 48/100 - train 6.499e-01 | val 3.398e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:10:36 | DEBUG | 49/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:11:22 | INFO | Epoch 49/100 - train 3.763e-01 | val 2.641e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:11:22 | DEBUG | 50/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:12:07 | INFO | Epoch 50/100 - train 7.876e-01 | val 3.049e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:12:07 | DEBUG | 51/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:12:51 | INFO | Epoch 51/100 - train 3.349e-01 | val 5.212e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:12:51 | INFO | Shepp-Logan Loss: 0.473877
+2026-11-25 02:12:52 | DEBUG | 52/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:13:37 | INFO | Epoch 52/100 - train 2.817e-01 | val 2.359e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:13:37 | DEBUG | 53/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:14:23 | INFO | Epoch 53/100 - train 4.321e-01 | val 5.085e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:14:23 | DEBUG | 54/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:15:08 | INFO | Epoch 54/100 - train 5.310e-01 | val 2.141e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:15:08 | DEBUG | 55/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:15:53 | INFO | Epoch 55/100 - train 3.027e-01 | val 2.290e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:15:53 | DEBUG | 56/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:16:38 | INFO | Epoch 56/100 - train 3.800e-01 | val 2.814e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:16:38 | INFO | Shepp-Logan Loss: 0.784577
+2026-11-25 02:16:39 | DEBUG | 57/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:17:24 | INFO | Epoch 57/100 - train 4.253e-01 | val 2.280e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:17:24 | DEBUG | 58/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:18:09 | INFO | Epoch 58/100 - train 2.527e-01 | val 3.876e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:18:09 | DEBUG | 59/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:18:54 | INFO | Epoch 59/100 - train 5.140e-01 | val 3.164e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:18:54 | DEBUG | 60/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:19:39 | INFO | Epoch 60/100 - train 2.141e-01 | val 2.216e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:19:39 | DEBUG | 61/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:20:25 | INFO | Epoch 61/100 - train 6.088e-01 | val 2.290e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:20:25 | INFO | Shepp-Logan Loss: 0.284982
+2026-11-25 02:20:26 | DEBUG | 62/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:21:11 | INFO | Epoch 62/100 - train 2.306e-01 | val 2.082e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:21:11 | DEBUG | 63/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:21:56 | INFO | Epoch 63/100 - train 2.428e-01 | val 2.058e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:21:56 | DEBUG | 64/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:22:41 | INFO | Epoch 64/100 - train 2.495e-01 | val 1.757e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:22:41 | DEBUG | 65/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:23:27 | INFO | Epoch 65/100 - train 2.558e-01 | val 2.119e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:23:27 | DEBUG | 66/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:24:11 | INFO | Epoch 66/100 - train 2.112e-01 | val 1.957e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:24:11 | INFO | Shepp-Logan Loss: 0.408577
+2026-11-25 02:24:12 | DEBUG | 67/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:24:57 | INFO | Epoch 67/100 - train 3.015e-01 | val 1.712e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:24:57 | DEBUG | 68/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:25:43 | INFO | Epoch 68/100 - train 3.356e-01 | val 1.789e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:25:43 | DEBUG | 69/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:26:28 | INFO | Epoch 69/100 - train 1.976e-01 | val 1.872e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:26:28 | DEBUG | 70/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:27:13 | INFO | Epoch 70/100 - train 2.729e-01 | val 2.387e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:27:13 | DEBUG | 71/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:27:58 | INFO | Epoch 71/100 - train 2.389e-01 | val 2.102e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:27:58 | INFO | Shepp-Logan Loss: 0.438036
+2026-11-25 02:27:59 | DEBUG | 72/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:28:40 | WARNING | Epoch 72: 1 non-finite batches skipped (loss scale 1024)
+2026-11-25 02:28:44 | INFO | Epoch 72/100 - train 2.734e-01 | val 1.870e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:28:44 | DEBUG | 73/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:29:29 | INFO | Epoch 73/100 - train 2.019e-01 | val 1.811e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:29:29 | DEBUG | 74/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:30:14 | INFO | Epoch 74/100 - train 2.096e-01 | val 1.773e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:30:14 | DEBUG | 75/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:31:00 | INFO | Epoch 75/100 - train 3.767e-01 | val 1.980e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:31:00 | DEBUG | 76/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:31:45 | INFO | Epoch 76/100 - train 2.996e-01 | val 2.151e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:31:45 | INFO | Shepp-Logan Loss: 0.334552
+2026-11-25 02:31:46 | DEBUG | 77/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:32:31 | INFO | Epoch 77/100 - train 1.993e-01 | val 1.690e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:32:31 | DEBUG | 78/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:33:16 | INFO | Epoch 78/100 - train 2.394e-01 | val 1.704e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:33:16 | DEBUG | 79/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:34:02 | INFO | Epoch 79/100 - train 1.740e-01 | val 1.681e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:34:02 | DEBUG | 80/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:34:46 | INFO | Epoch 80/100 - train 1.784e-01 | val 1.628e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:34:46 | DEBUG | 81/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:35:32 | INFO | Epoch 81/100 - train 1.693e-01 | val 1.674e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:35:32 | INFO | Shepp-Logan Loss: 0.339156
+2026-11-25 02:35:32 | DEBUG | 82/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:36:18 | INFO | Epoch 82/100 - train 2.172e-01 | val 1.723e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:36:18 | DEBUG | 83/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:37:03 | INFO | Epoch 83/100 - train 1.846e-01 | val 1.603e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:37:03 | DEBUG | 84/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:37:48 | INFO | Epoch 84/100 - train 2.214e-01 | val 1.658e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:37:48 | DEBUG | 85/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:38:34 | INFO | Epoch 85/100 - train 2.683e-01 | val 1.591e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:38:34 | DEBUG | 86/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:39:19 | INFO | Epoch 86/100 - train 1.958e-01 | val 1.597e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:39:19 | INFO | Shepp-Logan Loss: 0.296661
+2026-11-25 02:39:20 | DEBUG | 87/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:40:05 | INFO | Epoch 87/100 - train 1.727e-01 | val 1.622e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:40:05 | DEBUG | 88/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:40:49 | INFO | Epoch 88/100 - train 2.741e-01 | val 1.588e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:40:49 | DEBUG | 89/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:41:34 | INFO | Epoch 89/100 - train 2.106e-01 | val 1.616e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:41:34 | DEBUG | 90/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:42:19 | INFO | Epoch 90/100 - train 1.806e-01 | val 1.584e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:42:19 | DEBUG | 91/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:43:05 | INFO | Epoch 91/100 - train 1.807e-01 | val 1.592e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:43:05 | INFO | Shepp-Logan Loss: 0.264130
+2026-11-25 02:43:06 | DEBUG | 92/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:43:50 | INFO | Epoch 92/100 - train 2.394e-01 | val 1.607e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:43:50 | DEBUG | 93/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:44:35 | INFO | Epoch 93/100 - train 2.074e-01 | val 1.578e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:44:35 | DEBUG | 94/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:45:21 | INFO | Epoch 94/100 - train 2.805e-01 | val 1.580e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:45:21 | DEBUG | 95/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:46:06 | INFO | Epoch 95/100 - train 2.083e-01 | val 1.586e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:46:06 | DEBUG | 96/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:46:51 | INFO | Epoch 96/100 - train 1.741e-01 | val 1.577e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:46:51 | INFO | Shepp-Logan Loss: 0.283059
+2026-11-25 02:46:52 | DEBUG | 97/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:47:37 | INFO | Epoch 97/100 - train 1.767e-01 | val 1.576e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:47:37 | DEBUG | 98/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:48:22 | INFO | Epoch 98/100 - train 2.078e-01 | val 1.577e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:48:22 | DEBUG | 99/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:49:07 | INFO | Epoch 99/100 - train 1.797e-01 | val 1.576e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:49:07 | DEBUG | 100/100 - vram | VRAM: 0.03 GB
+2026-11-25 02:49:52 | INFO | Epoch 100/100 - train 1.861e-01 | val 1.577e-01 | VRAM: 0.03 GB | peak 1.47 GB
+2026-11-25 02:49:52 | INFO | Shepp-Logan Loss: 0.282467
+2026-11-25 02:49:53 | DEBUG | Saving model - vram | VRAM: 0.03 GB
+2026-11-25 02:49:53 | INFO | Done. Best val loss 1.576e-01
+2026-11-25 02:49:53 | DEBUG | Finished - vram | VRAM: 0.03 GB

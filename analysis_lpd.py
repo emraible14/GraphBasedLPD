@@ -3,46 +3,61 @@ Analysis of the trained LPD experiments.
 
 Parts (run all by default, or pick some with flags):
     --curves        MSE over training (train / validation / Shepp-Logan) from the log files:
-                      loss_curves_per_experiment.png  one panel per experiment, identical axes
-                      loss_curves_by_dataset.png      rows 2d / 3d, columns train / val / Shepp-Logan
-    --val_metrics   validation PSNR and SSIM over training (rows 2d / 3d)   -> val_psnr_ssim.png
+                      loss_curves_per_experiment.png  one panel per model, identical axes
+                      loss_curves_by_dataset.png      columns train / val / Shepp-Logan, all models
+    --val_metrics   validation PSNR and SSIM over training, all models   -> val_psnr_ssim.png
     --noise_sweep   MSE / PSNR / SSIM on fixed test images at noise levels 0.1 ... 1.2 (+ MLEM),
-                    for every scanner in --scans                          -> noise_sweep_<scanner>.png/.csv
+                    for every scanner in --scans                  -> noise_sweep_<scanner>_<weights>.png/.csv
     --shapes        a few random-ellipsoid test phantoms (as in training) with Poisson noise
                     (--shapes_noise): rows = phantoms, columns = true image, MLEM and every
-                    model's reconstruction                               -> shapes_recon_<scanner>.png
+                    model's reconstruction                -> shapes_recon_<scanner>_<weights>_s<seed>.png
     --sl            Shepp-Logan phantom with Poisson noise: true / noisy sinogram, true image,
-                    MLEM and every model's reconstruction                -> sl_recon_<scanner>.png
+                    MLEM and every model's reconstruction   -> sl_recon_<scanner>_<weights>_s<seed>.png
     --sparse        Shepp-Logan phantom from a small number of sampled LORs (low-count list-mode
-                    data histogrammed to a sinogram), one figure per --num_lors -> sl_sparse_<N>_<scanner>.png
+                    data histogrammed to a sinogram), one figure per --num_lors
+                                                      -> sl_sparse_<N>_<scanner>_<weights>_s<seed>.png
+
+Seeds
+    Run folders are named <experiment>_s<seed><suffix>, e.g. 3d_glm_shift_s1, 3d_glm_shift_s2.
+    Folders that differ only in the seed are one model. Line plots (curves, validation metrics,
+    noise sweep) show the mean over the seeds as a line and the range (min - max) over the
+    seeds as a shaded band; legends show n = number of seeds. The reconstruction figures
+    (--shapes, --sl, --sparse) are drawn once per seed. The printed summary and the CSV give
+    the mean and standard deviation over the seeds.
+    --seeds 1 2 restricts everything to those seeds (default: all seeds found).
+
+Weights
+    --weights final best (default: both). Every model-based result is computed for each kind,
+    with the kind in the file names (..._final..., ..._best...) and a separate cache per kind.
+    The log-based figures do not depend on the weights and are drawn once.
 
 Models are always the ones trained on --train_scan (default SmallPET; MiniPETSlab uses
 --slab_rings). Evaluating them on another scanner tests how they transfer to a different
 geometry: the same weights are rebuilt with that scanner's projector, graph and hierarchy.
-Typical: train on MiniPETSlab, evaluate on the full MiniPET.
 
 Data matches the training pipeline: phantoms in a PHANTOM_BOX_MM cube and an isotropic
-BLUR_SIGMA_MM blur (lpd_training.py), so the same seed is the same physical object on every
-scanner. Caches made with other data settings are ignored and recomputed.
+BLUR_SIGMA_MM blur (lpd_training.py). Caches made with other data / MLEM settings are ignored.
 
 Efficiency
     - each checkpoint is read from disk once and reused for every scanner
-    - per scanner, each model is built once and runs every requested evaluation in one pass
-    - the noise sweep generates each test phantom once and only re-draws the Poisson noise per level
-    - computed results are cached in analysis/cache_<scanner>.pkl; --replot redraws figures
-      from the cache without loading any model
+    - per scanner, the test data and MLEM are computed once for both weight kinds, and each
+      model is built once and evaluated with every weight kind in one pass
+    - computed results are cached in analysis/cache_<scanner>_<weights>.pkl and merged with
+      new results (evaluating a new seed later keeps the old ones); --replot redraws the
+      figures from the cache without loading any model
 
 Usage (from the project root, next to lpd_training.py)
 -----
-    python analyze_lpd.py                                   # everything, SmallPET + MiniPET
-    python analyze_lpd.py --curves --val_metrics            # log-based plots only (fast)
-    python analyze_lpd.py --sl --sparse --scans SmallPET
-    python analyze_lpd.py --shapes --n_shapes 4 --shapes_noise 0.8 --scans MiniPETSlab
-    python analyze_lpd.py --noise_sweep --n_test 10 --scans MiniPET --batch 1
-    python analyze_lpd.py --replot                          # redraw all figures from the cache
-    python analyze_lpd.py --train_scan MiniPETSlab --slab_rings 8 --scans MiniPET --batch 1
+    python analysis_lpd.py --train_scan MiniPET --scans MiniPET --batch 1
+    python analysis_lpd.py --curves --val_metrics                 # log-based plots only (fast)
+    python analysis_lpd.py --seeds 1 2 --weights best             # two seeds, best-val weights only
+    python analysis_lpd.py --sl --sparse --scans SmallPET
+    python analysis_lpd.py --replot                               # redraw all figures from the cache
+    python analysis_lpd.py --train_scan MiniPETSlab --slab_rings 12 --scans MiniPET --batch 1
 """
 import argparse
+import copy
+from dataclasses import fields, replace
 import csv
 import gc
 import glob
@@ -67,24 +82,34 @@ sys.path.append(os.getcwd())
 
 from lpd_training import ALL_EXPERIMENTS, BLUR_SIGMA_MM, PHANTOM_BOX_MM, build_model
 from utils.dataset import RandomEllipsoids
-from utils.scanners import Scanner, MiniPETScanner, MiniPETSlabScanner, SmallPETScanner, get_scan
+from utils.scanners import get_scan
 from utils.training_utils import central_direct_plane, get_shepp_logan_sino
 
 SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab", "MicroPET"]
-CACHE_VERSION = 2          # bump when the evaluation data changes; old caches are then ignored
+CACHE_VERSION = 3          # bump when the evaluation data changes; old caches are then ignored
+METRICS = ("MSE", "PSNR", "SSIM")
+WEIGHT_LABEL = {"final": "final weights", "best": "best-validation weights"}
 
 # --------------------------------------------------------------------------- #
 # Styling
-#   colour family = dual network (UNet blue, GLM orange, GUNet green); the darker shade +
-#   dashed line marks the variant within a family (GLM-64 wide, control GUNet-local);
-#   marker = dual network; hollow markers = runs with a pretrained first dual (_pre folders).
-#   Rows: 2d = UNet2D primal, 3d = UNet3D primal (the control run has a UNet3D primal).
-#   Colours validated (dataviz validator, all pairs, light mode).
+#   All models share one set of axes (line plots), so 2D and 3D are directly comparable.
+#   colour hue = dual network (UNet blue, GLM orange, GUNet green); shade + line = primal:
+#   3D (UNet3D primal) darker + solid, 2D (UNet2D primal) lighter + dashed, so a 2D model and
+#   its 3D counterpart are visibly related. The learned-graph GLM is a deep red with a diamond
+#   marker; dash-dot marks a variant within a family (GLM-64 wide, control GUNet-local);
+#   hollow markers = runs with a pretrained first dual (_pre folders).
+#   Mean over seeds = line, range over seeds = shaded band in the same colour.
+#   Legend order: per dual network, 2D then 3D (then the learned graph).
+#   Colour pairs checked: every pair >= 30 CIELAB units apart.
 # --------------------------------------------------------------------------- #
-FAMILY_COLOURS = {"UNet": ("#2a78d6", "#2a78d6"),
-                  "GLM": ("#eb6834", "#a8411a"),
-                  "GUNet": ("#1baf7a", "#0f7552")}
+FAMILY_COLOURS = {"UNet": {"3d": "#1c5aa8", "2d": "#79aee8"},
+                  "GLM": {"3d": "#d9541e", "2d": "#f3a57d"},
+                  "GUNet": {"3d": "#0f7552", "2d": "#5fc79c"}}
 FAMILY_MARKER = {"UNet": "^", "GLM": "o", "GUNet": "s"}
+FAMILY_ORDER = ("UNet", "GLM", "GUNet")
+PRIMAL_LINESTYLE = {"3d": "-", "2d": "--"}
+LEARNED_COLOUR, LEARNED_MARKER = "#9e1b32", "D"
+BAND_ALPHA = 0.18
 MLEM_STYLE = dict(color="#52514e", linestyle=":", linewidth=1.8, marker=None)
 DATASET_STYLE = {"train": dict(color="#0b0b0b", linestyle="-", label="train"),
                  "val": dict(color="#52514e", linestyle="--", label="validation"),
@@ -95,6 +120,10 @@ GRID = dict(color="#d9d8d4", linewidth=0.6)
 
 def family(exp):
     return "UNet" if exp.dual.startswith("UNet") else exp.dual
+
+
+def is_learned(exp):
+    return getattr(exp, "learn_graph", None) is not None
 
 
 def is_variant(exp):
@@ -111,10 +140,13 @@ def is_pretrained(name):
 
 
 def style(name, exp, n_points=None):
-    fam, var = family(exp), is_variant(exp)
-    colour = FAMILY_COLOURS[fam][int(var)]
-    st = dict(color=colour, linestyle="--" if var else "-", linewidth=1.8,
-              marker=FAMILY_MARKER[fam], markersize=5,
+    fam, g = family(exp), group(exp)
+    if is_learned(exp):
+        colour, marker = LEARNED_COLOUR, LEARNED_MARKER
+    else:
+        colour, marker = FAMILY_COLOURS[fam][g], FAMILY_MARKER[fam]
+    st = dict(color=colour, linestyle="-." if is_variant(exp) else PRIMAL_LINESTYLE[g], linewidth=1.8,
+              marker=marker, markersize=5,
               markerfacecolor="white" if is_pretrained(name) else colour)
     if n_points:
         st["markevery"] = max(1, n_points // 10)
@@ -130,6 +162,23 @@ def tidy(ax, xlabel="", ylabel="", title=""):
         ax.spines[s].set_visible(False)
 
 
+def plot_order(models):
+    """Per dual network: 2D, then 3D, then the learned graph (keeps related lines together)."""
+    return sorted(models, key=lambda m: (FAMILY_ORDER.index(family(m["exp"])), is_learned(m["exp"]),
+                                         group(m["exp"]) == "3d", m["key"]))
+
+
+def legend_below(fig, axes, rect_top=1.0, ncol=4):
+    """One legend for the whole figure, below the panels (entries from all panels)."""
+    seen = {}
+    for ax in np.ravel(axes):
+        for h, l in zip(*ax.get_legend_handles_labels()):
+            seen.setdefault(l, h)
+    fig.tight_layout(rect=(0, 0, 1, rect_top))
+    fig.legend(list(seen.values()), list(seen.keys()), loc="upper center", bbox_to_anchor=(0.5, 0.0),
+               ncol=ncol, frameon=False, fontsize=9)
+
+
 def row_labels(fig, axes_col0, labels):
     for ax, lab in zip(axes_col0, labels):
         pos = ax.get_position()
@@ -138,19 +187,89 @@ def row_labels(fig, axes_col0, labels):
 
 
 # --------------------------------------------------------------------------- #
-# Runs and weights
+# Runs, seeds and weights
 # --------------------------------------------------------------------------- #
-def find_runs(root, only=None):
-    """Folders named like an experiment (or experiment + suffix, e.g. 3d_glm_shift_pre)."""
+SEED_RE = re.compile(r"_s(\d+)(.*)$")
+
+
+def split_seed(folder, exp_name):
+    """'3d_glm_shift_s2_pre' -> ('3d_glm_shift_pre', 2); folders without _s<seed> -> (folder, None)."""
+    m = SEED_RE.match(folder[len(exp_name):])
+    if m is None:
+        return folder, None
+    return exp_name + m.group(2), int(m.group(1))
+
+
+def saved_experiment(d, exp):
+    """The settings a run was trained with, from its *_metrics.pkl (written by lpd_training.py
+    at the end of training). Weights files hold only the parameters, so the model must be rebuilt
+    with these settings; the current definition in lpd_training.py may have changed since.
+    Runs without metrics.pkl (still training) use the current definition."""
+    pk = sorted(glob.glob(os.path.join(d, "*_metrics.pkl")), key=os.path.getmtime)
+    if not pk:
+        return exp
+    try:
+        with open(pk[-1], "rb") as f:
+            saved = pickle.load(f).get("experiment") or {}
+    except Exception as e:
+        print(f"  {os.path.basename(d.rstrip('/'))}: could not read {os.path.basename(pk[-1])} ({e}); "
+              f"using the current definition")
+        return exp
+    names = {fl.name for fl in fields(exp)}
+    kw = {k: (tuple(v) if isinstance(v, list) else v) for k, v in saved.items() if k in names}
+    rebuilt = replace(exp, **kw)
+    changed = [k for k in kw if getattr(exp, k) != getattr(rebuilt, k)]
+    if changed:
+        print(f"  {os.path.basename(d.rstrip('/'))}: trained with "
+              + ", ".join(f"{k}={getattr(rebuilt, k)!r}" for k in changed)
+              + " (differs from lpd_training.py; using the trained settings)")
+    return rebuilt
+
+
+def find_runs(root, only=None, seeds=None):
+    """Folders named like an experiment (+ _s<seed> and suffixes). --only matches the folder
+    name or the model name without the seed; seeds restricts to those seeds."""
     names = sorted(ALL_EXPERIMENTS, key=len, reverse=True)
     runs = []
     for d in sorted(glob.glob(os.path.join(root, "*/"))):
         folder = os.path.basename(d.rstrip("/"))
         base = next((e for e in names if folder == e or folder.startswith(e + "_")), None)
-        if base and (only is None or folder in only):
-            runs.append((folder, ALL_EXPERIMENTS[base], d))
+        if base is None:
+            continue
+        key, seed = split_seed(folder, base)
+        if only is not None and folder not in only and key not in only:
+            continue
+        if seeds is not None and seed not in seeds:
+            continue
+        runs.append((folder, saved_experiment(d, ALL_EXPERIMENTS[base]), d))
     order = list(ALL_EXPERIMENTS)
-    return sorted(runs, key=lambda r: (order.index(r[1].name), r[0]))
+
+    def sort_key(r):
+        key, seed = split_seed(r[0], r[1].name)
+        return order.index(r[1].name), key, seed is None, seed or 0
+    return sorted(runs, key=sort_key)
+
+
+def group_models(runs):
+    """Runs that differ only in the seed -> one model:
+    [{'key': model name, 'exp': Experiment, 'members': [(seed, folder, dir), ...]}, ...]"""
+    models = {}
+    for folder, exp, d in runs:
+        key, seed = split_seed(folder, exp.name)
+        models.setdefault(key, {"key": key, "exp": exp, "members": []})["members"].append((seed, folder, d))
+    return list(models.values())
+
+
+def all_seeds(models):
+    return sorted({s for m in models for s, _, _ in m["members"]}, key=lambda s: (s is None, s or 0))
+
+
+def seed_tag(seed):
+    return f"s{seed}" if seed is not None else "noseed"
+
+
+def model_label(key, n):
+    return f"{key} (n={n})" if n > 1 else key
 
 
 def _newest(d, *patterns):
@@ -159,7 +278,7 @@ def _newest(d, *patterns):
 
 
 def pick_weights(d, prefer="final"):
-    """final -> resume.pt (run in progress) -> best_val; or best_val first with --weights best."""
+    """final -> resume.pt (run in progress) -> best_val; or best_val first with prefer='best'."""
     final = _newest(d, "*_final_weights.pt", "*_final_results.pt")
     best = _newest(d, "*_best_val_weights.pt")
     resume = os.path.join(d, "resume.pt")
@@ -187,6 +306,38 @@ def load_states(runs, prefer):
         states[name] = dict(state=state, kind=kind, epoch=epoch, file=os.path.basename(path))
         print(f"  {name}: {kind} weights {os.path.basename(path)}" + (f" (epoch {epoch})" if epoch else ""))
     return states
+
+
+# --------------------------------------------------------------------------- #
+# Aggregation over seeds
+# --------------------------------------------------------------------------- #
+def aggregate(series):
+    """series: [(x, y), ...] one per seed -> (x, mean, min, max, n) over the seeds at every x.
+    Seeds may cover different x (e.g. a run still in progress); missing / non-finite = ignored."""
+    series = [(np.asarray(x), np.asarray(y, dtype=float)) for x, y in series if len(x)]
+    if not series:
+        return None
+    xs = np.array(sorted(set().union(*(set(x.tolist()) for x, _ in series))))
+    pos = {v: i for i, v in enumerate(xs.tolist())}
+    M = np.full((len(series), len(xs)), np.nan)
+    for r, (x, y) in enumerate(series):
+        M[r, [pos[v] for v in x.tolist()]] = np.where(np.isfinite(y), y, np.nan)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)      # all-NaN columns
+        return xs, np.nanmean(M, 0), np.nanmin(M, 0), np.nanmax(M, 0), len(series)
+
+
+def draw(ax, agg, **st):
+    """Mean over the seeds as a line, range over the seeds as a band (only with > 1 seed)."""
+    x, mean, lo, hi, n = agg
+    ax.plot(x, mean, **st)
+    if n > 1:
+        ax.fill_between(x, lo, hi, color=st.get("color"), alpha=BAND_ALPHA, linewidth=0)
+
+
+def seed_stats(values):
+    a = np.asarray(values, dtype=float)
+    return float(a.mean()), (float(a.std(ddof=1)) if len(a) > 1 else 0.0), len(a)
 
 
 # --------------------------------------------------------------------------- #
@@ -230,28 +381,39 @@ def parse_logs(d):
             "total": main_total}
 
 
+def curve_agg(curves, model, key):
+    xkey = "sl_epoch" if key == "sl" else "epoch"
+    return aggregate([(curves[f][xkey], curves[f][key]) for _, f, _ in model["members"]
+                      if curves.get(f) is not None])
+
+
 # --------------------------------------------------------------------------- #
 # Log-based figures
 # --------------------------------------------------------------------------- #
-def plot_curves_per_experiment(curves, runs, path):
-    names = [n for n, _, _ in runs if curves.get(n) is not None]
-    if not names:
+def plot_curves_per_experiment(curves, models, path):
+    models = [m for m in models if any(curves.get(f) is not None for _, f, _ in m["members"])]
+    if not models:
         return
     cols = 3
-    rows = int(np.ceil(len(names) / cols))
+    rows = int(np.ceil(len(models) / cols))
     fig, axes = plt.subplots(rows, cols, figsize=(5.3 * cols, 3.6 * rows), sharex=True, sharey=True,
                              squeeze=False)
-    for i, (ax, name) in enumerate(zip(axes.ravel(), names)):
-        c = curves[name]
-        ax.plot(c["epoch"], c["train"], linewidth=1.8, **DATASET_STYLE["train"])
-        ax.plot(c["epoch"], c["val"], linewidth=1.8, **DATASET_STYLE["val"])
-        ax.plot(c["sl_epoch"], c["sl"], linewidth=1.8, **DATASET_STYLE["sl"])
+    for i, (ax, m) in enumerate(zip(axes.ravel(), models)):
+        n = 0
+        for key in ("train", "val", "sl"):
+            agg = curve_agg(curves, m, key)
+            if agg is not None:
+                draw(ax, agg, linewidth=1.8, **DATASET_STYLE[key])
+                n = max(n, agg[4])
         ax.set_yscale("log")
-        last_row = i >= len(names) - cols
+        done = [int(curves[f]["epoch"].max()) for _, f, _ in m["members"] if curves.get(f) is not None]
+        total = next(curves[f]["total"] for _, f, _ in m["members"] if curves.get(f) is not None)
+        ep = f"{min(done)}" if min(done) == max(done) else f"{min(done)}-{max(done)}"
+        last_row = i >= len(models) - cols
         tidy(ax, "Epoch" if last_row else "", "MSE" if i % cols == 0 else "",
-             f"{name}  ({c['epoch'].max()}/{c['total']} ep.)")
+             f"{m['key']}  (n={n}, {ep}/{total} ep.)")
         ax.tick_params(labelbottom=True)
-    for ax in axes.ravel()[len(names):]:
+    for ax in axes.ravel()[len(models):]:
         ax.axis("off")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False)
@@ -260,30 +422,25 @@ def plot_curves_per_experiment(curves, runs, path):
     plt.close(fig)
 
 
-def plot_curves_grid(curves, runs, path, panels, sharey):
-    """Rows = 2d / 3d experiments, one column per panel (key, title, log)."""
-    groups = [g for g in GROUPS if any(group(e) == g and curves.get(n) is not None for n, e, _ in runs)]
-    if not groups:
+def plot_curves_grid(curves, models, path, panels, sharey):
+    """One column per panel (key, title, log), every model on the same axes; mean line + seed range."""
+    has = lambda m: any(curves.get(f) is not None for _, f, _ in m["members"])
+    ms = [m for m in plot_order(models) if has(m)]
+    if not ms:
         return
-    fig, axes = plt.subplots(len(groups), len(panels), figsize=(5.4 * len(panels), 4.2 * len(groups)),
-                             sharex=True, sharey=sharey, squeeze=False)
-    for r, g in enumerate(groups):
-        g_runs = [(n, e) for n, e, _ in runs if group(e) == g and curves.get(n) is not None]
-        for c_idx, (key, title, log) in enumerate(panels):
-            ax = axes[r, c_idx]
-            for name, exp in g_runs:
-                c = curves[name]
-                x = c["sl_epoch"] if key == "sl" else c["epoch"]
-                ax.plot(x, c[key], label=name, **style(name, exp, len(x)))
-            if log:
-                ax.set_yscale("log")
-            tidy(ax, "Epoch" if r == len(groups) - 1 else "",
-                 ("MSE" if log else title) if c_idx == 0 or sharey == "col" else "",
-                 title if r == 0 else "")
-        axes[r, -1].legend(loc="best", frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0.03, 0, 1, 1))
-    row_labels(fig, axes[:, 0], [GROUPS[g] for g in groups])
-    fig.savefig(path, dpi=200)
+    fig, axes = plt.subplots(1, len(panels), figsize=(5.4 * len(panels), 4.4), sharex=True, sharey=sharey,
+                             squeeze=False)
+    for c_idx, (key, title, log) in enumerate(panels):
+        ax = axes[0, c_idx]
+        for m in ms:
+            agg = curve_agg(curves, m, key)
+            if agg is not None:
+                draw(ax, agg, label=model_label(m["key"], agg[4]), **style(m["key"], m["exp"], len(agg[0])))
+        if log:
+            ax.set_yscale("log")
+        tidy(ax, "Epoch", ("MSE" if log else title) if c_idx == 0 or sharey == "col" else "", title)
+    legend_below(fig, axes)
+    fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -357,20 +514,22 @@ def scan_label(scan_name, args):
     return f"{scan_name}{args.slab_rings}" if scan_name == "MiniPETSlab" else scan_name
 
 
-def data_key():
+def data_key(args):
     """Identifies the evaluation data; a cache made with another key is recomputed."""
-    return (CACHE_VERSION, float(PHANTOM_BOX_MM), float(BLUR_SIGMA_MM))
+    return (CACHE_VERSION, float(PHANTOM_BOX_MM), float(BLUR_SIGMA_MM), int(args.mlem_iters),
+            int(args.test_seed), int(args.seed))
 
 
 # --------------------------------------------------------------------------- #
-# Evaluation for one scanner: every model once, all requested parts
+# Evaluation for one scanner: test data + MLEM once, every model once for all weight kinds
 # --------------------------------------------------------------------------- #
-def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
+def evaluate_scanner(scan_name, runs, states_by_kind, args, device, data_device, parts):
+    """Returns {weight kind: results}."""
     scan = get_scan(scan_name, data_device, args.slab_rings)
     norm_value = float(scan.proj.norm(xp, str(data_device))) ** 2
     plane = central_direct_plane(scan)
-    res = {"scanner": scan_label(scan_name, args), "plane": plane, "data_key": data_key(),
-           "info": {n: (s["kind"], s["epoch"]) for n, s in states.items()}}
+    base = {"scanner": scan_label(scan_name, args), "plane": plane, "data_key": data_key(args),
+            "mlem_iters": args.mlem_iters}
     batch = args.batch
 
     # ---------------- inputs (generated once)
@@ -379,7 +538,7 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
         sweep_sinos, sweep_imgs = make_test_phantoms(scan, data_device, args.n_test, args.test_seed)
         levels = np.round(np.linspace(args.noise_min, args.noise_max, args.n_noise), 4)
         noise_seed = lambda j, i: args.test_seed * 100_000 + j * 1_000 + i
-        res["sweep"] = {"levels": levels, "models": {}, "mlem": None}
+        base["sweep"] = {"levels": levels, "n_test": args.n_test, "models": {}, "mlem": None}
 
     if "shapes" in parts:
         # same phantom distribution as training; seed differs from train (0), val (1000) and sweep
@@ -389,14 +548,15 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
         sh_sinos, sh_imgs = make_test_phantoms(scan, data_device, args.n_shapes, sh_seed)
         sh_noisy = [poisson_noise(sh_sinos[i], args.shapes_noise, sh_seed * 1_000 + i, data_device)
                     for i in range(args.n_shapes)]
-        res["shapes"] = {"noise": args.shapes_noise, "seed": sh_seed,
-                         "truth": [central(im) for im in sh_imgs],
-                         "inputs": [s[:, :, plane].cpu().numpy() for s in sh_noisy],
-                         "recons": {}, "metrics": {}}
+        base["shapes"] = {"noise": args.shapes_noise, "seed": sh_seed,
+                          "truth": [central(im) for im in sh_imgs],
+                          "inputs": [s[:, :, plane].cpu().numpy() for s in sh_noisy],
+                          "recons": {}, "metrics": {}}
 
+    sl_inputs = {}                                                   # key -> (sinogram, title)
     if "sl" in parts or "sparse" in parts:
-        sl_sino, _, sl_img = get_shepp_logan_sino(scan, device=data_device, box_mm=PHANTOM_BOX_MM, sigma_mm=BLUR_SIGMA_MM)
-        sl_inputs = {}                                               # key -> (sinogram, title)
+        sl_sino, _, sl_img = get_shepp_logan_sino(scan, device=data_device, box_mm=PHANTOM_BOX_MM,
+                                                  sigma_mm=BLUR_SIGMA_MM)
         if "sl" in parts:
             sl_inputs["sl"] = (poisson_noise(sl_sino, args.sl_noise, args.seed, data_device),
                                f"Poisson noise, level {args.sl_noise}")
@@ -406,11 +566,11 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
                 frac = float((s > 0).float().mean())
                 sl_inputs[f"sparse_{int(n)}"] = (s, f"{int(n):,} sampled LORs ({frac:.1%} of bins non-zero, "
                                                     f"≈ noise level {scale:.2f})")
-        res["sl_truth"] = {"image": central(sl_img), "sino": sl_sino[:, :, plane].cpu().numpy()}
-        res["sl_cases"] = {k: {"title": t, "input": s[:, :, plane].cpu().numpy(), "recons": {}, "metrics": {}}
-                           for k, (s, t) in sl_inputs.items()}
+        base["sl_truth"] = {"image": central(sl_img), "sino": sl_sino[:, :, plane].cpu().numpy()}
+        base["sl_cases"] = {k: {"title": t, "input": s[:, :, plane].cpu().numpy(), "recons": {}, "metrics": {}}
+                            for k, (s, t) in sl_inputs.items()}
 
-    # ---------------- MLEM baselines
+    # ---------------- MLEM baselines (independent of the weights: computed once)
     if args.mlem_iters > 0:
         if "noise_sweep" in parts and not args.no_sweep_mlem:
             print(f"[{scan_name}] MLEM on the noise sweep ({args.mlem_iters} it.)")
@@ -419,56 +579,63 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
                 recon = torch.stack([mlem(scan.proj, poisson_noise(sweep_sinos[i], nl, noise_seed(j, i), data_device),
                                           args.mlem_iters) for i in range(args.n_test)])
                 per_level.append(volume_metrics(recon, sweep_imgs))
-            res["sweep"]["mlem"] = {m: np.stack([p[m] for p in per_level]) for m in ("MSE", "PSNR", "SSIM")}
+            base["sweep"]["mlem"] = {m: np.stack([p[m] for p in per_level]) for m in METRICS}
         if "shapes" in parts:
             recs = [mlem(scan.proj, s, args.mlem_iters) for s in sh_noisy]
-            res["shapes"]["recons"]["MLEM"] = [central(r) for r in recs]
+            base["shapes"]["recons"]["MLEM"] = [central(r) for r in recs]
             mt = volume_metrics(torch.stack(recs), sh_imgs)
-            res["shapes"]["metrics"]["MLEM"] = [{m: float(mt[m][i]) for m in mt} for i in range(args.n_shapes)]
-        if "sl" in parts or "sparse" in parts:
-            for k, (s, _) in sl_inputs.items():
-                rec = mlem(scan.proj, s, args.mlem_iters)
-                case = res["sl_cases"][k]
-                case["recons"]["MLEM"] = central(rec)
-                case["metrics"]["MLEM"] = {m: float(v[0]) for m, v in volume_metrics(rec[None], sl_img[None]).items()}
+            base["shapes"]["metrics"]["MLEM"] = [{m: float(mt[m][i]) for m in mt} for i in range(args.n_shapes)]
+        for k, (s, _) in sl_inputs.items():
+            rec = mlem(scan.proj, s, args.mlem_iters)
+            case = base["sl_cases"][k]
+            case["recons"]["MLEM"] = central(rec)
+            case["metrics"]["MLEM"] = {m: float(v[0]) for m, v in volume_metrics(rec[None], sl_img[None]).items()}
 
-    # ---------------- models: built once per scanner, every part in one pass
+    results = {}
+    for kind, states in states_by_kind.items():
+        results[kind] = copy.deepcopy(base)
+        results[kind]["weights"] = kind
+        results[kind]["info"] = {n: (s["kind"], s["epoch"]) for n, s in states.items()}
+
+    @torch.no_grad()
+    def run_model(model, name, res):
+        if "noise_sweep" in parts:
+            per_level = []
+            for j, nl in enumerate(levels):
+                outs = []
+                for b in range(0, args.n_test, batch):
+                    idx = range(b, min(b + batch, args.n_test))
+                    noisy = torch.stack([poisson_noise(sweep_sinos[i], nl, noise_seed(j, i), data_device)
+                                         for i in idx])
+                    outs.append(model(noisy.to(device).float().unsqueeze(1)).float().cpu())
+                per_level.append(volume_metrics(torch.cat(outs), sweep_imgs))
+            res["sweep"]["models"][name] = {m: np.stack([p[m] for p in per_level]) for m in METRICS}
+        if "shapes" in parts:
+            outs = torch.cat([model(s[None, None].to(device).float()).float().cpu() for s in sh_noisy])
+            res["shapes"]["recons"][name] = [central(o) for o in outs]
+            mt = volume_metrics(outs, sh_imgs)
+            res["shapes"]["metrics"][name] = [{m: float(mt[m][i]) for m in mt} for i in range(args.n_shapes)]
+        for k, (s, _) in sl_inputs.items():
+            out = model(s[None, None].to(device).float()).float().cpu()          # (1, W, D, H)
+            case = res["sl_cases"][k]
+            case["recons"][name] = central(out[0])
+            case["metrics"][name] = {m: float(v[0]) for m, v in volume_metrics(out, sl_img[None]).items()}
+
+    # ---------------- models: built once per scanner, evaluated with every weight kind
     for name, exp, _ in runs:
-        if name not in states:
+        kinds = [k for k, st in states_by_kind.items() if name in st]
+        if not kinds:
             continue
         model = None
         try:
             model = build_model(exp, scan, norm_value, device)
-            model.load_state_dict(states[name]["state"], strict=True)
-            model.eval()
-            with torch.no_grad():
-                if "noise_sweep" in parts:
-                    per_level = []
-                    for j, nl in enumerate(levels):
-                        outs = []
-                        for b in range(0, args.n_test, batch):
-                            idx = range(b, min(b + batch, args.n_test))
-                            noisy = torch.stack([poisson_noise(sweep_sinos[i], nl, noise_seed(j, i), data_device)
-                                                 for i in idx])
-                            outs.append(model(noisy.to(device).float().unsqueeze(1)).float().cpu())
-                        per_level.append(volume_metrics(torch.cat(outs), sweep_imgs))
-                    res["sweep"]["models"][name] = {m: np.stack([p[m] for p in per_level])
-                                                    for m in ("MSE", "PSNR", "SSIM")}
-                if "shapes" in parts:
-                    outs = torch.cat([model(s[None, None].to(device).float()).float().cpu() for s in sh_noisy])
-                    res["shapes"]["recons"][name] = [central(o) for o in outs]
-                    mt = volume_metrics(outs, sh_imgs)
-                    res["shapes"]["metrics"][name] = [{m: float(mt[m][i]) for m in mt}
-                                                      for i in range(args.n_shapes)]
-                if "sl" in parts or "sparse" in parts:
-                    for k, (s, _) in sl_inputs.items():
-                        out = model(s[None, None].to(device).float()).float().cpu()          # (1, W, D, H)
-                        case = res["sl_cases"][k]
-                        case["recons"][name] = central(out[0])
-                        case["metrics"][name] = {m: float(v[0]) for m, v in volume_metrics(out, sl_img[None]).items()}
-            print(f"[{scan_name}] {name}: done")
+            for kind in kinds:
+                model.load_state_dict(states_by_kind[kind][name]["state"], strict=True)
+                model.eval()
+                run_model(model, name, results[kind])
+                print(f"[{scan_name}] {name} ({kind}): done")
         except Exception as e:                       # e.g. out of memory on the larger scanner
-            print(f"[{scan_name}] {name}: FAILED ({type(e).__name__}: {str(e).splitlines()[0][:150]})")
+            print(f"[{scan_name}] {name}: FAILED ({type(e).__name__}: {e})")
         finally:
             del model
             gc.collect()
@@ -476,66 +643,131 @@ def evaluate_scanner(scan_name, runs, states, args, device, data_device, parts):
                 torch.cuda.empty_cache()
             elif device.type == "mps":
                 torch.mps.empty_cache()
-    return res
+    return results
+
+
+def merge_results(cached, new):
+    """Keep model results from the cache that were not recomputed (e.g. other seeds), as long
+    as they were computed on the same test data."""
+    if not cached:
+        return new
+    out = {**cached, **{k: v for k, v in new.items() if k not in ("sweep", "shapes", "sl_cases", "info")}}
+    out["info"] = {**cached.get("info", {}), **new.get("info", {})}
+    if "sweep" in new:
+        c, n = cached.get("sweep"), new["sweep"]
+        if c and np.array_equal(c["levels"], n["levels"]) and c.get("n_test") == n.get("n_test"):
+            n["models"] = {**c["models"], **n["models"]}
+        out["sweep"] = n
+    if "shapes" in new:
+        c, n = cached.get("shapes"), new["shapes"]
+        if c and (c["noise"], c["seed"], len(c["truth"])) == (n["noise"], n["seed"], len(n["truth"])):
+            for k in ("recons", "metrics"):
+                n[k] = {**c[k], **n[k]}
+        out["shapes"] = n
+    if "sl_cases" in new:
+        cases = dict(cached.get("sl_cases", {}))
+        for k, n in new["sl_cases"].items():
+            c = cases.get(k)
+            if c and c["title"] == n["title"]:
+                for kk in ("recons", "metrics"):
+                    n[kk] = {**c[kk], **n[kk]}
+            cases[k] = n
+        out["sl_cases"] = cases
+    return out
 
 
 # --------------------------------------------------------------------------- #
 # Result figures
 # --------------------------------------------------------------------------- #
-def plot_noise_sweep(res, runs, path, train_scan):
+def sweep_agg(sw, model, metric):
+    """Mean over the test images per seed, then (levels, mean, min, max, n) over the seeds."""
+    fs = [f for _, f, _ in model["members"] if f in sw["models"]]
+    if not fs:
+        return None
+    per_seed = np.stack([sw["models"][f][metric].mean(axis=1) for f in fs])          # (n, levels)
+    return sw["levels"], per_seed.mean(0), per_seed.min(0), per_seed.max(0), len(fs)
+
+
+def plot_noise_sweep(res, models, path, subtitle):
     sw = res.get("sweep")
     if not sw or not sw["models"]:
         return
     levels = sw["levels"]
-    groups = [g for g in GROUPS if any(group(e) == g and n in sw["models"] for n, e, _ in runs)]
+    present = lambda m: any(f in sw["models"] for _, f, _ in m["members"])
+    ms = [m for m in plot_order(models) if present(m)]
+    if not ms:
+        return
     metrics = [("MSE", "MSE (lower is better)"), ("PSNR", "PSNR [dB] (higher is better)"),
                ("SSIM", "SSIM (higher is better)")]
-    fig, axes = plt.subplots(len(groups), 3, figsize=(16, 4.4 * len(groups)), sharex=True, sharey="col",
-                             squeeze=False)
-    for r, g in enumerate(groups):
-        for c_idx, (m, label) in enumerate(metrics):
-            ax = axes[r, c_idx]
-            if sw["mlem"] is not None:
-                ax.plot(levels, sw["mlem"][m].mean(axis=1), label="MLEM", **MLEM_STYLE)
-            for name, exp, _ in runs:
-                if group(exp) == g and name in sw["models"]:
-                    ax.plot(levels, sw["models"][name][m].mean(axis=1), label=name, **style(name, exp))
-            tidy(ax, "Noise level" if r == len(groups) - 1 else "", label, m if r == 0 else "")
-        axes[r, -1].legend(loc="best", frameon=False, fontsize=9)
-    fig.suptitle(f"{res['scanner']}: mean over {sw['models'][next(iter(sw['models']))]['MSE'].shape[1]} test images "
-                 f"(models trained on {train_scan})", x=0.03, ha="left", fontsize=12)
-    fig.tight_layout(rect=(0.03, 0, 1, 0.97))
-    row_labels(fig, axes[:, 0], [GROUPS[g] for g in groups])
-    fig.savefig(path, dpi=200)
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.8), sharex=True, squeeze=False)
+    for c_idx, (metric, label) in enumerate(metrics):
+        ax = axes[0, c_idx]
+        if sw["mlem"] is not None:
+            ax.plot(levels, sw["mlem"][metric].mean(axis=1), label=f"MLEM ({res['mlem_iters']} it.)",
+                    **MLEM_STYLE)
+        for m in ms:
+            agg = sweep_agg(sw, m, metric)
+            if agg is not None:
+                draw(ax, agg, label=model_label(m["key"], agg[4]), **style(m["key"], m["exp"]))
+        tidy(ax, "Noise level", label, metric)
+    fig.suptitle(f"{res['scanner']}: mean over {sw['n_test']} test images; line = mean over seeds, "
+                 f"band = range over seeds ({subtitle})", x=0.03, ha="left", fontsize=12)
+    legend_below(fig, axes, rect_top=0.95)
+    fig.savefig(path, dpi=200, bbox_inches="tight")
     plt.close(fig)
 
 
-def write_noise_csv(res, path):
+def write_noise_csv(res, models, path):
+    """One row per run (seed) and, per model, a 'mean' row: mean / std over the seeds of the
+    per-seed means over the test images."""
     sw = res.get("sweep")
     if not sw:
         return
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["experiment", "weights", "epoch", "noise_level", "metric", "mean", "std", "n"])
-        entries = dict(sw["models"])
+        w.writerow(["model", "seed", "folder", "weights", "epoch", "noise_level", "metric", "mean", "std", "n"])
         if sw["mlem"] is not None:
-            entries["MLEM"] = sw["mlem"]
-        for name, r in entries.items():
-            kind, ep = res["info"].get(name, ("", ""))
-            for m, arr in r.items():
+            for metric, arr in sw["mlem"].items():
                 for j, nl in enumerate(sw["levels"]):
-                    w.writerow([name, kind, ep if ep is not None else "", f"{nl:.2f}", m,
-                                f"{arr[j].mean():.6g}", f"{arr[j].std():.6g}", arr.shape[1]])
+                    w.writerow(["MLEM", "", "", "", "", f"{nl:.2f}", metric, f"{arr[j].mean():.6g}",
+                                f"{arr[j].std():.6g}", arr.shape[1]])
+        for m in models:
+            fs = [(s, f) for s, f, _ in m["members"] if f in sw["models"]]
+            for s, f in fs:
+                kind, ep = res["info"].get(f, ("", None))
+                for metric, arr in sw["models"][f].items():
+                    for j, nl in enumerate(sw["levels"]):
+                        w.writerow([m["key"], "" if s is None else s, f, kind, "" if ep is None else ep,
+                                    f"{nl:.2f}", metric, f"{arr[j].mean():.6g}", f"{arr[j].std():.6g}",
+                                    arr.shape[1]])
+            if len(fs) > 1:
+                for metric in METRICS:
+                    per_seed = np.stack([sw["models"][f][metric].mean(axis=1) for _, f in fs])
+                    for j, nl in enumerate(sw["levels"]):
+                        mean, std, n = seed_stats(per_seed[:, j])
+                        w.writerow([m["key"], "mean", "", res.get("weights", ""), "", f"{nl:.2f}", metric,
+                                    f"{mean:.6g}", f"{std:.6g}", n])
 
 
-def plot_shapes(res, runs, path, train_scan, mlem_iters):
-    """Rows = test phantoms; columns = noisy sinogram, true image, MLEM, then every model
-    (2D-primal runs first, then 3D). Same grey scale per row (0 .. true max)."""
+def seed_columns(models, seed, available):
+    """[(folder, model name, exp)] of the runs with this seed, 2D-primal models first."""
+    cols = []
+    for g in GROUPS:
+        for m in models:
+            if group(m["exp"]) == g:
+                cols += [(f, m["key"], m["exp"]) for s, f, _ in m["members"] if s == seed and f in available]
+    return cols
+
+
+def plot_shapes(res, columns, path, subtitle):
+    """Rows = test phantoms; columns = noisy sinogram, true image, MLEM, then every model of
+    one seed. Same grey scale per row (0 .. true max)."""
     sh = res.get("shapes")
-    if not sh or not sh["recons"]:
+    if not sh or not columns:
         return
-    models = [n for g in GROUPS for n, e, _ in runs if group(e) == g and n in sh["recons"]]
-    cols = (["Noisy sinogram", "True image"] + (["MLEM"] if "MLEM" in sh["recons"] else []) + models)
+    names = {f: key for f, key, _ in columns}
+    cols = (["Noisy sinogram", "True image"] + (["MLEM"] if "MLEM" in sh["recons"] else [])
+            + [f for f, _, _ in columns])
     n_rows, n_cols = len(sh["truth"]), len(cols)
     fig, axes = plt.subplots(n_rows, n_cols, figsize=(2.5 * n_cols, 2.7 * n_rows + 0.6), squeeze=False)
     for r in range(n_rows):
@@ -553,25 +785,25 @@ def plot_shapes(res, runs, path, train_scan, mlem_iters):
                         color="white", fontsize=7.5, va="bottom",
                         bbox=dict(facecolor="black", alpha=0.45, pad=1.5, edgecolor="none"))
             if r == 0:
-                title = f"MLEM ({mlem_iters} it.)" if col == "MLEM" else col
+                title = f"MLEM ({res['mlem_iters']} it.)" if col == "MLEM" else names.get(col, col)
                 ax.set_title(title, fontsize=9)
             ax.set_xticks([]); ax.set_yticks([])
         axes[r, 0].set_ylabel(f"phantom {r}", fontsize=9)
     fig.suptitle(f"{res['scanner']}: random-shape test phantoms, Poisson noise level {sh['noise']} "
-                 f"(central slice; PSNR · SSIM of the volume; models trained on {train_scan})",
-                 x=0.01, ha="left", fontsize=11)
+                 f"(central slice; PSNR · SSIM of the volume; {subtitle})", x=0.01, ha="left", fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 1 - 0.5 / fig.get_figheight()))
     fig.savefig(path, dpi=200)
     plt.close(fig)
 
 
-def plot_sl_case(res, case_key, runs, path, train_scan, mlem_iters):
-    """Top row: true sinogram, input sinogram, true image, MLEM. Then one row per primal group."""
-    case = res["sl_cases"].get(case_key)
-    if case is None or not case["recons"]:
+def plot_sl_case(res, case_key, columns, path, subtitle):
+    """Top row: true sinogram, input sinogram, true image, MLEM. Then one row per primal group
+    with the models of one seed."""
+    case = res.get("sl_cases", {}).get(case_key)
+    if case is None or not columns:
         return
     truth = res["sl_truth"]
-    groups = {g: [n for n, e, _ in runs if group(e) == g and n in case["recons"]] for g in GROUPS}
+    groups = {g: [(f, key) for f, key, e in columns if group(e) == g] for g in GROUPS}
     groups = {g: ns for g, ns in groups.items() if ns}
     ncols = max([4] + [len(ns) for ns in groups.values()])
     nrows = 1 + len(groups)
@@ -594,44 +826,61 @@ def plot_sl_case(res, case_key, runs, path, train_scan, mlem_iters):
     if "MLEM" in case["recons"]:
         mt = case["metrics"]["MLEM"]
         show(fig.add_subplot(gs[0, 3]), case["recons"]["MLEM"],
-             f"MLEM ({mlem_iters} it.)\nPSNR {mt['PSNR']:.1f} dB · SSIM {mt['SSIM']:.3f}")
+             f"MLEM ({res['mlem_iters']} it.)\nPSNR {mt['PSNR']:.1f} dB · SSIM {mt['SSIM']:.3f}")
     first_axes = []
-    for r, (g, names) in enumerate(groups.items(), start=1):
-        for c, name in enumerate(names):
+    for r, (g, items) in enumerate(groups.items(), start=1):
+        for c, (folder, key) in enumerate(items):
             ax = fig.add_subplot(gs[r, c])
-            mt = case["metrics"][name]
-            show(ax, case["recons"][name], f"{name}\nPSNR {mt['PSNR']:.1f} dB · SSIM {mt['SSIM']:.3f}")
+            mt = case["metrics"][folder]
+            show(ax, case["recons"][folder], f"{key}\nPSNR {mt['PSNR']:.1f} dB · SSIM {mt['SSIM']:.3f}")
             if c == 0:
                 first_axes.append(ax)
-    fig.suptitle(f"{res['scanner']} Shepp-Logan: {case['title']}  (models trained on {train_scan})",
-                 x=0.03, ha="left", fontsize=12)
+    fig.suptitle(f"{res['scanner']} Shepp-Logan: {case['title']}  ({subtitle})", x=0.03, ha="left", fontsize=12)
     fig.tight_layout(rect=(0.03, 0, 1, 0.96))
     row_labels(fig, first_axes, [GROUPS[g] for g in groups])
     fig.savefig(path, dpi=200)
     plt.close(fig)
 
 
-def print_summary(res):
+def print_summary(res, models):
+    """Mean +- std over the seeds (n = seeds) of each model's mean metric."""
+    def row(name, per_seed):                      # per_seed: {metric: [value per seed]}
+        cells = []
+        for m in METRICS:
+            mean, std, n = seed_stats(per_seed[m])
+            cells.append(f"{mean:10.3e} ± {std:8.1e}" if m == "MSE" else
+                         f"{mean:7.2f} ± {std:5.2f}" if m == "PSNR" else f"{mean:6.3f} ± {std:5.3f}")
+        print(f"  {name:32s} " + "  ".join(cells) + f"  n={n}")
+
+    def table(title, values):                     # values(folder) -> {metric: float} or None
+        print(f"\n[{res['scanner']}, {WEIGHT_LABEL.get(res.get('weights'), '')}] {title}")
+        print(f"  {'model (mean ± std over seeds)':32s} {'MSE':>21s}  {'PSNR':>15s}  {'SSIM':>14s}")
+        rows = []
+        mlem = values("MLEM")
+        if mlem is not None:
+            rows.append(("MLEM", {m: [mlem[m]] for m in METRICS}))
+        for m in models:
+            vals = [values(f) for _, f, _ in m["members"]]
+            vals = [v for v in vals if v is not None]
+            if vals:
+                rows.append((m["key"], {k: [v[k] for v in vals] for k in METRICS}))
+        for name, per_seed in sorted(rows, key=lambda r: np.mean(r[1]["MSE"])):
+            row(name, per_seed)
+
     sw = res.get("sweep")
     if sw and sw["models"]:
-        print(f"\n[{res['scanner']}] noise sweep, mean over all levels:")
-        print(f"  {'experiment':28s} {'MSE':>10s} {'PSNR':>7s} {'SSIM':>6s}")
-        entries = dict(sw["models"])
-        if sw["mlem"] is not None:
-            entries["MLEM"] = sw["mlem"]
-        for name, r in sorted(entries.items(), key=lambda kv: kv[1]["MSE"].mean()):
-            print(f"  {name:28s} {r['MSE'].mean():10.3e} {r['PSNR'].mean():7.2f} {r['SSIM'].mean():6.3f}")
+        def sweep_val(f):
+            r = sw["mlem"] if f == "MLEM" else sw["models"].get(f)
+            return None if r is None else {m: float(r[m].mean()) for m in METRICS}
+        table("noise sweep, mean over all levels and test images", sweep_val)
     sh = res.get("shapes")
     if sh and sh["metrics"]:
-        print(f"\n[{res['scanner']}] random shapes, noise level {sh['noise']}, mean over {len(sh['truth'])} phantoms:")
-        mean = {n: {m: float(np.mean([d[m] for d in v])) for m in ("MSE", "PSNR", "SSIM")}
-                for n, v in sh["metrics"].items()}
-        for name, mt in sorted(mean.items(), key=lambda kv: kv[1]["MSE"]):
-            print(f"  {name:28s} {mt['MSE']:10.3e} {mt['PSNR']:7.2f} {mt['SSIM']:6.3f}")
+        def shape_val(f):
+            v = sh["metrics"].get(f)
+            return None if v is None else {m: float(np.mean([d[m] for d in v])) for m in METRICS}
+        table(f"random shapes, noise level {sh['noise']}, mean over {len(sh['truth'])} phantoms", shape_val)
     for k, case in res.get("sl_cases", {}).items():
-        print(f"\n[{res['scanner']}] {k}: {case['title']}")
-        for name, mt in sorted(case["metrics"].items(), key=lambda kv: kv[1]["MSE"]):
-            print(f"  {name:28s} {mt['MSE']:10.3e} {mt['PSNR']:7.2f} {mt['SSIM']:6.3f}")
+        table(f"{k}: {case['title']}", lambda f, case=case: case["metrics"].get(f))
 
 
 # --------------------------------------------------------------------------- #
@@ -650,10 +899,14 @@ if __name__ == "__main__":
     # what to evaluate
     parser.add_argument("--train_scan", default="SmallPET", choices=SCANNERS, help="scanner the models were trained on")
     parser.add_argument("--slab_rings", type=int, default=8, help="rings of MiniPETSlab (training and/or evaluation)")
-    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET", "MicroPET"], choices=SCANNERS,
-                        help="scanner geometries to evaluate on")
-    parser.add_argument("--weights", default="final", choices=["final", "best"])
-    parser.add_argument("--only", nargs="*", default=None, help="run folder names to include")
+    parser.add_argument("--scans", nargs="+", default=["MiniPETSlab", "SmallPET", "MiniPET", "MicroPET"],
+                        choices=SCANNERS, help="scanner geometries to evaluate on")
+    parser.add_argument("--weights", nargs="+", default=["final", "best"], choices=["final", "best"],
+                        help="weight kinds to evaluate (default both; separate figures / caches)")
+    parser.add_argument("--seeds", type=int, nargs="+", default=None,
+                        help="training seeds to include (default: all seeds found)")
+    parser.add_argument("--only", nargs="*", default=None,
+                        help="models to include: folder names, or model names without _s<seed>")
     # noise sweep
     parser.add_argument("--n_test", type=int, default=20, help="test phantoms (same ones at every noise level)")
     parser.add_argument("--n_noise", type=int, default=12)
@@ -668,8 +921,8 @@ if __name__ == "__main__":
     # Shepp-Logan
     parser.add_argument("--sl_noise", type=float, default=0.5, help="Poisson noise level for --sl")
     parser.add_argument("--num_lors", type=float, nargs="+", default=[1e4, 1e5, 2e5], help="sampled LORs for --sparse")
-    parser.add_argument("--mlem_iters", type=int, default=30, help="0 disables MLEM")
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--mlem_iters", type=int, default=20, help="0 disables MLEM")
+    parser.add_argument("--seed", type=int, default=0, help="noise seed of the Shepp-Logan inputs")
     parser.add_argument("--force_cpu", action="store_true")
     args = parser.parse_args()
 
@@ -680,6 +933,7 @@ if __name__ == "__main__":
         log_parts, eval_parts = ["curves", "val_metrics"], list(ALL_EVAL)
     if args.replot and not eval_parts:
         eval_parts = list(ALL_EVAL)
+    kinds = list(dict.fromkeys(args.weights))                # unique, in the given order
 
     logger.remove(); logger.add(sys.stderr, level="WARNING")      # keep build_model quiet
 
@@ -699,10 +953,14 @@ if __name__ == "__main__":
     out_dir = os.path.join(root, "analysis")
     os.makedirs(out_dir, exist_ok=True)
 
-    runs = find_runs(root, args.only)
+    runs = find_runs(root, args.only, None if args.seeds is None else set(args.seeds))
     if not runs:
-        sys.exit(f"No experiment folders found in {root}")
-    print(f"Found {len(runs)} runs in {root}: {', '.join(n for n, _, _ in runs)}")
+        sys.exit(f"No experiment folders found in {root}" + (f" for seeds {args.seeds}" if args.seeds else ""))
+    models = group_models(runs)
+    seeds = all_seeds(models)
+    print(f"Found {len(runs)} runs of {len(models)} models in {root} (seeds {', '.join(map(str, seeds))}):")
+    for m in models:
+        print(f"  {m['key']:32s} seeds {', '.join(str(s) for s, _, _ in m['members'])}")
 
     # ---------------- log-based figures (no models needed)
     if log_parts:
@@ -711,12 +969,12 @@ if __name__ == "__main__":
             if c is None:
                 print(f"  {name}: no training epochs found in the logs")
         if "curves" in log_parts:
-            plot_curves_per_experiment(curves, runs, os.path.join(out_dir, "loss_curves_per_experiment.png"))
-            plot_curves_grid(curves, runs, os.path.join(out_dir, "loss_curves_by_dataset.png"),
+            plot_curves_per_experiment(curves, models, os.path.join(out_dir, "loss_curves_per_experiment.png"))
+            plot_curves_grid(curves, models, os.path.join(out_dir, "loss_curves_by_dataset.png"),
                              [("train", "Training data", True), ("val", "Validation data", True),
                               ("sl", "Shepp-Logan phantom", True)], sharey=True)
         if "val_metrics" in log_parts:
-            plot_curves_grid(curves, runs, os.path.join(out_dir, "val_psnr_ssim.png"),
+            plot_curves_grid(curves, models, os.path.join(out_dir, "val_psnr_ssim.png"),
                              [("psnr", "Validation PSNR [dB]", False), ("ssim", "Validation SSIM", False)],
                              sharey="col")
         print(f"Saved log-based figures to {out_dir}")
@@ -724,46 +982,58 @@ if __name__ == "__main__":
     if not eval_parts:
         sys.exit(0)
 
-    # ---------------- evaluation (or cache)
+    # ---------------- evaluation (or cache), per scanner and weight kind
     train_label = scan_label(args.train_scan, args)
-    states = None
+    states_by_kind = None
     for scan_name in args.scans:
         label = scan_label(scan_name, args)
-        cache_path = os.path.join(out_dir, f"cache_{label}.pkl")
+        cache_path = lambda kind: os.path.join(out_dir, f"cache_{label}_{kind}.pkl")
         cached = {}
-        if os.path.exists(cache_path):
-            with open(cache_path, "rb") as f:
-                cached = pickle.load(f)
-            if cached.get("data_key") != data_key():
-                print(f"[{label}] cache was made with other data settings: ignoring it")
-                cached = {}
+        for kind in kinds:
+            c = {}
+            if os.path.exists(cache_path(kind)):
+                with open(cache_path(kind), "rb") as f:
+                    c = pickle.load(f)
+                if c.get("data_key") != data_key(args):
+                    print(f"[{label}, {kind}] cache was made with other data / MLEM settings: ignoring it")
+                    c = {}
+            cached[kind] = c
 
         if args.replot:
-            if not cached:
-                print(f"[{label}] no cache at {cache_path}, skipped")
-                continue
-            res = cached
+            res_by_kind = {k: c for k, c in cached.items() if c}
+            for k in kinds:
+                if k not in res_by_kind:
+                    print(f"[{label}, {k}] no cache at {cache_path(k)}, skipped")
         else:
-            if states is None:
+            if states_by_kind is None:
                 print(f"Using {device} (projector / data on {data_device}); loading weights")
-                states = load_states(runs, args.weights)
-            new = evaluate_scanner(scan_name, runs, states, args, device, data_device, eval_parts)
-            res = {**cached, **new}                                   # keep parts computed earlier
-            if "sl_cases" in cached and "sl_cases" in new:
-                res["sl_cases"] = {**cached["sl_cases"], **new["sl_cases"]}
-            with open(cache_path, "wb") as f:
-                pickle.dump(res, f)
+                states_by_kind = {}
+                for kind in kinds:
+                    print(f" {WEIGHT_LABEL[kind]}:")
+                    states_by_kind[kind] = load_states(runs, kind)
+            new = evaluate_scanner(scan_name, runs, states_by_kind, args, device, data_device, eval_parts)
+            res_by_kind = {}
+            for kind in kinds:
+                res_by_kind[kind] = merge_results(cached[kind], new[kind])
+                with open(cache_path(kind), "wb") as f:
+                    pickle.dump(res_by_kind[kind], f)
 
-        if "noise_sweep" in eval_parts:
-            plot_noise_sweep(res, runs, os.path.join(out_dir, f"noise_sweep_{label}.png"), train_label)
-            write_noise_csv(res, os.path.join(out_dir, f"noise_sweep_{label}.csv"))
-        if "shapes" in eval_parts:
-            plot_shapes(res, runs, os.path.join(out_dir, f"shapes_recon_{label}.png"), train_label, args.mlem_iters)
-        for key in res.get("sl_cases", {}):
-            if (key == "sl" and "sl" in eval_parts) or (key.startswith("sparse") and "sparse" in eval_parts):
-                name = "sl_recon" if key == "sl" else f"sl_{key}"
-                plot_sl_case(res, key, runs, os.path.join(out_dir, f"{name}_{label}.png"),
-                             train_label, args.mlem_iters)
-        print_summary(res)
+        for kind, res in res_by_kind.items():
+            tag = f"{label}_{kind}"
+            subtitle = f"{WEIGHT_LABEL[kind]}, models trained on {train_label}"
+            if "noise_sweep" in eval_parts:
+                plot_noise_sweep(res, models, os.path.join(out_dir, f"noise_sweep_{tag}.png"), subtitle)
+                write_noise_csv(res, models, os.path.join(out_dir, f"noise_sweep_{tag}.csv"))
+            for seed in seeds:                                   # reconstruction figures: one per seed
+                s_sub = f"{subtitle}, seed {seed}"
+                if "shapes" in eval_parts and res.get("shapes"):
+                    plot_shapes(res, seed_columns(models, seed, res["shapes"]["recons"]),
+                                os.path.join(out_dir, f"shapes_recon_{tag}_{seed_tag(seed)}.png"), s_sub)
+                for key, case in res.get("sl_cases", {}).items():
+                    if (key == "sl" and "sl" in eval_parts) or (key.startswith("sparse") and "sparse" in eval_parts):
+                        name = "sl_recon" if key == "sl" else f"sl_{key}"
+                        plot_sl_case(res, key, seed_columns(models, seed, case["recons"]),
+                                     os.path.join(out_dir, f"{name}_{tag}_{seed_tag(seed)}.png"), s_sub)
+            print_summary(res, models)
 
     print(f"\nSaved figures to {out_dir}")

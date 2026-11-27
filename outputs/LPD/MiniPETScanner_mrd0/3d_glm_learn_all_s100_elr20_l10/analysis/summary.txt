@@ -1,0 +1,45 @@
+Run: outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_elr20_l10
+Experiment: 3d_glm_learn_all (grid, views <= +-8, diag views 0, edge_l1 0)
+
+Performance (validation set, central slice; SL = Shepp-Logan loss at the last check)
+                                  final val   best val    PSNR   bestP   SSIM   SL loss
+3d_glm_learn_all                  4.340e-04  4.340e-04   33.21   33.21  0.962  4.51e-03
+3d_glm_shift                      4.378e-04  4.378e-04   33.17   33.17  0.961  5.30e-03
+3d_unet3d                         4.269e-04  4.269e-04   33.29   33.29  0.961  6.27e-03
+
+Edge types: weight / initial weight per LPD iteration; edges per node; share of the aggregated signal per iteration; mean coupling Cn
+         edge type |  w it0  w it1  w it2 | edges | sh it0 sh it1 sh it2 |    Cn
+       ('view', 1) |   9.88 140.01   4.48 |   2.0 |  50.5%  88.0%  17.3% |     -
+       ('view', 2) |   0.05  12.07   3.66 |   2.0 |   0.2%   7.6%  14.2% |     -
+       ('view', 3) |   0.00   0.54   2.49 |   2.0 |   0.0%   0.3%   9.6% |     -
+       ('view', 4) |   0.00   0.31   1.26 |   2.0 |   0.0%   0.2%   4.9% |     -
+       ('view', 5) |   0.00   0.16   0.68 |   2.0 |   0.0%   0.1%   2.7% |     -
+       ('view', 6) |   0.00   0.10   0.41 |   2.0 |   0.0%   0.1%   1.6% |     -
+       ('view', 7) |   0.00   0.07   0.26 |   2.0 |   0.0%   0.0%   1.0% |     -
+       ('view', 8) |   0.00   0.06   0.17 |   2.0 |   0.0%   0.0%   0.7% |     -
+    ('view_K', 52) |   0.08   0.06   0.41 |   2.0 |   0.4%   0.0%   1.6% |     -
+  ('view_far', 52) |   0.06   0.09   0.21 |   2.0 |   0.3%   0.1%   0.8% |     -
+   ('view_K', 105) |   0.07   0.29   0.81 |   1.0 |   0.2%   0.1%   1.6% |     -
+ ('view_far', 105) |   0.03   0.06   0.26 |   1.0 |   0.1%   0.0%   0.5% |     -
+   ('plane', 1, 1) |   4.87   0.74   6.31 |   1.9 |  24.2%   0.5%  23.7% | 0.274
+   ('plane', 2, 2) |   0.06   0.05   0.44 |   1.9 |   0.3%   0.0%   1.6% | 0.000
+   ('plane', 3, 3) |   0.06   0.11   0.13 |   1.7 |   0.3%   0.1%   0.4% | 0.000
+         self-loop |                      |   1.0 |  23.5%   2.9%  17.8% |
+
+Share of the aggregated signal by family (iterations 0 / 1 / 2)
+  angular               50.8% /  96.4% /  52.0%
+  plane (same view)     24.7% /   0.5% /  25.8%
+  long-range, K-mapped   0.6% /   0.1% /   3.2%
+  long-range, bin-to-bin   0.4% /   0.1% /   1.3%
+  self                  23.5% /   2.9% /  17.8%
+
+Long-range edges: K-mapped vs bin-to-bin share (iterations 0 / 1 / 2)
+  52 views apart: K-mapped   0.4% /   0.0% /   1.6%   bin-to-bin   0.3% /   0.1% /   0.8%
+  105 views apart: K-mapped   0.2% /   0.1% /   1.6%   bin-to-bin   0.1% /   0.0% /   0.5%
+
+Rank correlation of learned weight with coupling Cn (plane + diagonal types)
+  iteration 0: Spearman +1.00 over 3 types
+  iteration 1: Spearman +1.00 over 3 types
+  iteration 2: Spearman +0.50 over 3 types
+
+Convergence: largest change of any weight between epochs 191 and 200: x1.00  (settled)

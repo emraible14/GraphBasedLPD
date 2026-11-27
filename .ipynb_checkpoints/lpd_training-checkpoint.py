@@ -58,7 +58,7 @@ from models.lpd import LPD, GraphDual
 from models.unet import UNet2D, UNet3D
 from utils.dataset import RandomEllipsoids
 from utils.pooled_dataset import PooledEllipsoids, load_or_make_pool
-from utils.scanners import Scanner, SmallPETScanner, MiniPETScanner, MiniPETSlabScanner, get_scan
+from utils.scanners import Scanner, SCANNERS, get_scan
 from utils.sino_graph import build_graph, build_hierarchy, build_learned_graph, check_wrap
 from utils.plane_coupling import diag_candidates, plane_candidates, window_matrices
 from utils.training_utils import central_direct_plane, central_slice_metrics, get_shepp_logan_sino, get_vram, init_logger, seed_everything
@@ -130,6 +130,8 @@ EXPERIMENTS = {
     "3d": [
         Experiment("3d_glm_shift",    "UNet3D", "GLM",   "axial"),
         Experiment("3d_gunet_shift",  "UNet3D", "GUNet", "axial"),
+        Experiment("3d_glm_inter",    "UNet3D", "GLM",   "axial",  "interleave"),
+        Experiment("3d_gunet_inter",  "UNet3D", "GUNet", "axial",  "interleave"),
         Experiment("3d_unet3d",       "UNet3D", "UNet3D"),
     ],
     # "control": [
@@ -146,13 +148,11 @@ EXPERIMENTS = {
         # Experiment("3d_glm_learn_geom_diag",  "UNet3D", "GLM", "learned", learn_graph="geometric", diag_views=2),
         # Experiment("3d_glm_learn_grid",  "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
         #            diag_views=2),
-        Experiment("3d_glm_learn_all",   "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=2.0,
+        Experiment("3d_glm_learn_all",   "UNet3D", "GLM", "learned", learn_graph="grid", plane_dz_pitch=3.0,
                    diag_views=0, long_range_deg=(45, 90)),
     ],
 }
 ALL_EXPERIMENTS = {e.name: e for fam in EXPERIMENTS.values() for e in fam}
-SCANNERS = ['SmallPET', 'MiniPET', 'MiniPETSlab', 'MicroPET']
-
 
 def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, title):
     """Image-domain view: noisy input sinogram, LPD reconstruction, ground truth, error."""
