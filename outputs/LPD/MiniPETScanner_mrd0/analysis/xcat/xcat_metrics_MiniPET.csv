@@ -1,0 +1,21 @@
+model,label,seed,folder,weights,noise_level,MSE,PSNR,SSIM
+MLEM,MLEM,,,,0.25,0.00226656,26.4463,0.712505
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,0.25,0.000767433,31.1496,0.910208
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,0.25,0.000762628,31.1769,0.912038
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,0.25,0.000796201,30.9898,0.913835
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,0.25,0.000800231,30.9678,0.911148
+MLEM,MLEM,,,,0.5,0.00249325,26.0323,0.686508
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,0.5,0.000878423,30.563,0.900663
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,0.5,0.000883857,30.5362,0.902209
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,0.5,0.000927709,30.3259,0.901577
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,0.5,0.000905928,30.4291,0.900798
+MLEM,MLEM,,,,1.0,0.00294797,25.3048,0.651861
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,1.0,0.00103679,29.8431,0.887186
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,1.0,0.0010354,29.8489,0.889567
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,1.0,0.00107892,29.6701,0.887658
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,1.0,0.00105646,29.7615,0.88777
+MLEM,MLEM,,,,0.1,0.00213841,26.6991,0.733368
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,0.1,0.00071257,31.4717,0.913853
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,0.1,0.000704121,31.5235,0.917642
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,0.1,0.000702473,31.5337,0.922478
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,0.1,0.000737351,31.3233,0.917238

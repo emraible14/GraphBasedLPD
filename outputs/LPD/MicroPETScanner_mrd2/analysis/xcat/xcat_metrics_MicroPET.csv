@@ -1,0 +1,31 @@
+model,label,seed,folder,weights,noise_level,MSE,PSNR,SSIM
+MLEM,MLEM,,,,0.25,0.00259742,25.8546,0.806094
+2d_glm_local,"SG-GLM, local",100,2d_glm_local_s100,final,0.25,0.00115926,29.3582,0.934221
+2d_gunet_local,"SG-UNet, local",100,2d_gunet_local_s100,final,0.25,0.00118947,29.2465,0.931972
+2d_unet2d,UNet2D,100,2d_unet2d_s100,final,0.25,0.00114547,29.4102,0.934013
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,0.25,0.000939343,30.2718,0.94972
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,0.25,0.000907828,30.42,0.950205
+3d_glm_inter,"SG-GLM, local+interleave",100,3d_glm_inter_s100,final,0.25,0.000948054,30.2317,0.948421
+3d_gunet_inter,"SG-UNet, local+interleave",100,3d_gunet_inter_s100,final,0.25,0.00087977,30.5563,0.952568
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,0.25,0.000882859,30.5411,0.94946
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,0.25,0.000962424,30.1663,0.947235
+MLEM,MLEM,,,,0.5,0.00270227,25.6827,0.797195
+2d_glm_local,"SG-GLM, local",100,2d_glm_local_s100,final,0.5,0.00133948,28.7306,0.92418
+2d_gunet_local,"SG-UNet, local",100,2d_gunet_local_s100,final,0.5,0.00140662,28.5182,0.920258
+2d_unet2d,UNet2D,100,2d_unet2d_s100,final,0.5,0.00136389,28.6522,0.92244
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,0.5,0.00105657,29.761,0.942708
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,0.5,0.00104141,29.8238,0.943032
+3d_glm_inter,"SG-GLM, local+interleave",100,3d_glm_inter_s100,final,0.5,0.00107944,29.668,0.941301
+3d_gunet_inter,"SG-UNet, local+interleave",100,3d_gunet_inter_s100,final,0.5,0.00102785,29.8807,0.944934
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,0.5,0.0010399,29.8301,0.940738
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,0.5,0.00109075,29.6227,0.938638
+MLEM,MLEM,,,,1.0,0.0029405,25.3158,0.783691
+2d_glm_local,"SG-GLM, local",100,2d_glm_local_s100,final,1.0,0.0016484,27.8294,0.907324
+2d_gunet_local,"SG-UNet, local",100,2d_gunet_local_s100,final,1.0,0.00169031,27.7203,0.90337
+2d_unet2d,UNet2D,100,2d_unet2d_s100,final,1.0,0.00167149,27.769,0.904633
+3d_glm_shift,"SG-GLM, local+shift",100,3d_glm_shift_s100,final,1.0,0.00124501,29.0483,0.930936
+3d_gunet_shift,"SG-UNet, local+shift",100,3d_gunet_shift_s100,final,1.0,0.00122595,29.1153,0.93248
+3d_glm_inter,"SG-GLM, local+interleave",100,3d_glm_inter_s100,final,1.0,0.00125529,29.0125,0.931153
+3d_gunet_inter,"SG-UNet, local+interleave",100,3d_gunet_inter_s100,final,1.0,0.00118042,29.2796,0.935939
+3d_unet3d,UNet3D,100,3d_unet3d_s100,final,1.0,0.0012453,29.0472,0.929272
+3d_glm_learn_all_elr20_l10,"SG-GLM, learned",100,3d_glm_learn_all_s100_elr20_l10,final,1.0,0.0012747,28.9459,0.927624
