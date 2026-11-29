@@ -1,18 +1,28 @@
 """
 Analyse one finished learned-graph run (run from the repository root, CPU is fine):
 
-    python analyze_learned_graph.py outputs/LPD/SmallPETScanner_mrd2/3d_glm_learn_geom_diag_s1_elr20_l10
-    python analyze_learned_graph.py <run folder> --baselines 3d_glm_shift 3d_unet3d --baseline_seed 1
+    python analysis_learned_graph.py outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_elr20_l10
+    python analysis_learned_graph.py <run folder> --baselines 3d_glm_shift 3d_unet3d --baseline_seed 1
 
-Writes <run folder>/analysis/:
+Writes <run folder>/analysis/ (every figure as .png and .pdf):
   summary.txt          performance vs baselines, and one row per edge type:
                        learned weight / initial weight per LPD iteration, edges per node,
                        share of each node's aggregated signal, and the measured coupling
-  angular.png          learned weight vs angular offset (views apart), per LPD iteration
-  vs_coupling.png      plane / diagonal edge types: learned weight vs measured coupling Cn,
+  edge_families        thesis figure: share of the aggregated signal per edge family, one
+                       stacked bar per LPD iteration
+  edge_shares          thesis figure: heat table, one row per edge type (angular by view offset,
+                       long-range, plane pairs (da, db) ordered by coupling Cn, self-loop), one
+                       column per LPD iteration, cells = share in %; Cn listed on the right
+  angular              learned weight vs angular offset (views apart), per LPD iteration
+  vs_coupling          plane / diagonal edge types: learned weight vs measured coupling Cn,
                        with the rank correlation (Spearman) per iteration
-  evolution.png        learned weights over training (are they converged?)
-  training_curves.png  validation loss and PSNR vs epoch, against the baselines
+  evolution            learned weights over training (are they converged?)
+  training_curves      validation loss and PSNR vs epoch, against the baselines
+
+The training curves use analysis_lpd.style() (same colours / markers / labels as the LPD plots).
+The edge figures use the same palette: iterations 0 / 1 / 2 = SG-GLM light / mid / dark orange;
+angular = SG-GLM orange, plane = SG-UNet teal, diagonal = light teal, long-range = UNet
+blue-violet (bin-to-bin lighter), self-loop = MLEM grey.
 
 Share of the signal: GLM averages a node with its neighbours (GCN normalisation). With
 learned weight w_t and c_t type-t edges per node, type t contributes
@@ -133,11 +143,260 @@ def perf_row(name, m):
 
 
 # --------------------------------------------------------------------------- #
+# Figures (same colours as analysis_lpd.py)
+# --------------------------------------------------------------------------- #
+def figures(out, keys, ratios, inits, sh, coupling, hist, runs, views_to_deg):
+    """Imported here so the summary.txt part still works without matplotlib / analysis_lpd."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from analysis_lpd import GRID, MODEL_LABELS, PALETTE, style
+    try:
+        from lpd_training import ALL_EXPERIMENTS
+    except Exception:
+        ALL_EXPERIMENTS = {}
+    # Colours from the LPD analysis palette: iterations = SG-GLM light / mid / dark orange;
+    # angular = SG-GLM orange, plane = SG-UNet teal, diagonal = light teal,
+    # long-range = UNet blue-violet (bin-to-bin lighter), self-loop = MLEM grey.
+    ITERATION_COLOURS = [PALETTE["sgglm_light"], PALETTE["sgglm_mid"], PALETTE["sgglm_dark"]]
+    FAMILIES = [  # (key prefix, label, colour)
+        ("view", "angular", PALETTE["sgglm_mid"]),
+        ("plane", "plane", PALETTE["sgunet_mid"]),
+        ("diag", "diagonal", PALETTE["sgunet_light"]),
+        ("view_K", "long-range, K-mapped", PALETTE["unet"]),
+        ("view_far", "long-range, bin-to-bin", "#c0c0fb"),          # UNet blue-violet at 40 % on white (as before)
+        ("self", "self-loop", PALETTE["mlem"]),
+    ]
+    FAMILY_COLOUR = {f: c for f, _, c in FAMILIES}
+    FAMILY_COLOUR["view_far"] = FAMILY_COLOUR["view_K"]          # one shade ramp for the long-range rows
+
+    def heat_cmap(colour):
+        """White -> family colour -> family colour darkened (same hue as in edge_families)."""
+        rgb = np.array(matplotlib.colors.to_rgb(colour))
+        return matplotlib.colors.LinearSegmentedColormap.from_list(
+            colour, [(1, 1, 1), 0.35 * rgb + 0.65, rgb, 0.55 * rgb])
+    MIN_SHARE = 0.05          # %, shares below this (they print as 0.0 %) are shown as empty cells
+    plt.rcParams.update({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9, "legend.fontsize": 8})
+
+
+    def it_colour(i):
+        return ITERATION_COLOURS[i] if i < len(ITERATION_COLOURS) else f"C{i}"
+
+
+    def clean(ax, grid_axis="y"):
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(False)
+        if grid_axis:
+            ax.grid(True, axis=grid_axis, **GRID)
+            ax.set_axisbelow(True)
+
+
+    def label(name):
+        return MODEL_LABELS.get(name, name)
+
+
+    def save(fig, out, name):
+        fig.savefig(os.path.join(out, name + ".png"), dpi=300, bbox_inches="tight")
+        fig.savefig(os.path.join(out, name + ".pdf"), bbox_inches="tight")
+        plt.close(fig)
+
+
+    def families_figure(sh, keys, out):
+        """Share of the aggregated signal per edge family, one stacked bar per LPD iteration."""
+        n_it = len(sh)
+        fig, a = plt.subplots(figsize=(3.4, 2.9))
+        x, bottom = np.arange(n_it), np.zeros(n_it)
+        for fam, name, colour in FAMILIES:
+            fk = ["self"] if fam == "self" else [k for k in keys if k[0] == fam]
+            if not fk:
+                continue
+            v = np.array([100 * sum(sh[i][k] for k in fk) for i in range(n_it)])
+            a.bar(x, v, bottom=bottom, color=colour, width=0.62, label=name, edgecolor="white", linewidth=0.6)
+            bottom += v
+        a.set_xticks(x, [f"iteration {i}" for i in range(n_it)])
+        a.set_ylim(0, 100)
+        a.set_ylabel("share of aggregated signal (%)")
+        handles, labels = a.get_legend_handles_labels()
+        a.legend(handles[::-1], labels[::-1], loc="center left", bbox_to_anchor=(1.02, 0.5), frameon=False,
+                 handlelength=1.0)                                   # same top-to-bottom order as the bars
+        clean(a)
+        save(fig, out, "edge_families")
+
+
+    def shares_figure(sh, keys, coupling, out, views_to_deg=None):
+        """Heat table: one row per edge type (angular, long-range, plane / diagonal ordered by coupling),
+        one column per LPD iteration; cells shaded by share (log scale) and labelled in %."""
+        n_it = len(sh)
+        coupling = coupling or {}
+        deg = lambda f: f"{views_to_deg[f]:g}°" if views_to_deg and f in views_to_deg else f"{f} views"
+        groups = []                                                   # (group name, [(row label, key, Cn)])
+        vk = sorted([k for k in keys if k[0] == "view"], key=lambda k: k[1])
+        if vk:
+            groups.append(("angular", [(f"±{k[1]} view" + ("s" if k[1] > 1 else ""), k, None) for k in vk]))
+        far = sorted({k[1] for k in keys if k[0] in ("view_K", "view_far")})
+        lr = [(f"{deg(f)}, {'K-mapped' if kind == 'view_K' else 'bin-to-bin'}", (kind, f), None)
+              for f in far for kind in ("view_K", "view_far") if (kind, f) in keys]
+        if lr:
+            groups.append(("long-\nrange", lr))
+        for fam, name in (("plane", "plane"), ("diag", "diagonal")):
+            fk = sorted([k for k in keys if k[0] == fam],
+                        key=lambda k: (-coupling.get(k, 0), -sum(s[k] for s in sh)))
+            if fk:
+                fmt = (lambda k: f"(Δa, Δb) = ({k[1]}, {k[2]})") if fam == "plane" else \
+                      (lambda k: f"{k[1]} views, ({k[2]}, {k[3]})")
+                groups.append((name, [(fmt(k), k, coupling.get(k)) for k in fk]))
+        groups.append(("", [("self-loop", "self", None)]))
+
+        rows = [r for _, g in groups for r in g]
+        vals = np.array([[100 * s.get(key, 0.0) for s in sh] for _, key, _ in rows])
+        show_cn = any(cn is not None for _, _, cn in rows)
+        h = 0.19 * len(rows) + 0.5
+        fig, ax = plt.subplots(figsize=(3.3 if show_cn else 2.8, h))
+        norm = matplotlib.colors.LogNorm(vmin=0.1, vmax=100)
+        # each section shaded in its edge family's colour (as in edge_families)
+        cmaps = [heat_cmap(FAMILY_COLOUR["self" if key == "self" else key[0]]) for _, key, _ in rows]
+        img = np.ones((len(rows), n_it, 3))
+        for r in range(len(rows)):
+            for c in range(n_it):
+                if vals[r, c] >= MIN_SHARE:
+                    img[r, c] = cmaps[r](norm(vals[r, c]))[:3]
+        ax.imshow(img, aspect="auto", interpolation="nearest")
+        for r in range(len(rows)):
+            for c in range(n_it):
+                v = vals[r, c]
+                txt = f"{v:.1f}" if v >= MIN_SHARE else "–"
+                lum = img[r, c] @ np.array([0.299, 0.587, 0.114])     # white text on dark cells
+                dark = v >= MIN_SHARE and lum < 0.5
+                ax.text(c, r, txt, ha="center", va="center", fontsize=7, color="white" if dark else "#2a2a28")
+        if show_cn:
+            for r, (_, _, cn) in enumerate(rows):
+                ax.text(n_it - 0.35, r, f"{cn:.3f}" if cn is not None else "", ha="left", va="center",
+                        fontsize=7, color="#2a2a28", clip_on=False)
+            ax.text(n_it - 0.35, -0.9, "$C_n$", ha="left", va="center", fontsize=8, clip_on=False)
+        ax.set_yticks(range(len(rows)), [lab for lab, _, _ in rows], fontsize=7.5)
+        ax.set_xticks(range(n_it), [f"it. {i}" for i in range(n_it)], fontsize=8)
+        ax.xaxis.tick_top()
+        ax.tick_params(length=0)
+        for s in ax.spines.values():
+            s.set_visible(False)
+        # group names just left of the widest row label; separators run under them
+        fig.canvas.draw()
+        to_pt = 72 / fig.dpi
+        label_w = max(t.get_window_extent().width for t in ax.get_yticklabels()) * to_pt
+        name_x = -(label_w + 14)                                     # points left of the cells
+        ax_w = ax.get_window_extent().width * to_pt
+        line_x0 = (name_x - 12) / ax_w                                # axes fraction
+        r0 = 0
+        for name, g in groups:
+            if r0:
+                ax.axhline(r0 - 0.5, color="#2a2a28", linewidth=0.8, xmin=line_x0, clip_on=False)
+            if name:
+                ax.annotate(name, xy=(0, r0 + (len(g) - 1) / 2), xycoords=("axes fraction", "data"),
+                            xytext=(name_x, 0), textcoords="offset points", rotation=90, ha="center",
+                            va="center", fontsize=8, fontweight="bold", linespacing=1.0)
+            r0 += len(g)
+        save(fig, out, "edge_shares")
+
+
+    def angular_figure(ratios, keys, out):
+        vk = sorted([k for k in keys if k[0] == "view"], key=lambda k: k[1])
+        if not vk:
+            return
+        fig, ax = plt.subplots(figsize=(4.5, 3))
+        for i, r in enumerate(ratios):
+            ax.plot([k[1] for k in vk], [r[k] for k in vk], color=it_colour(i), marker="o", markersize=3.5,
+                    linewidth=1.6, label=f"iteration {i}")
+        ax.axhline(1, color=PALETTE["mlem"], lw=0.8, ls="--")
+        ax.set_yscale("log")
+        ax.set_xlabel("view offset (±, same plane)")
+        ax.set_ylabel("learned weight / initial")
+        ax.legend(frameon=False)
+        clean(ax)
+        save(fig, out, "angular")
+
+
+    def coupling_figure(ratios, keys, coupling, out, spearman):
+        ck = [k for k in keys if k in coupling]
+        if not ck:
+            return
+        fig, ax = plt.subplots(figsize=(5, 3.4))
+        cn = [coupling[k] for k in ck]
+        for i, r in enumerate(ratios):
+            ax.scatter(cn, [r[k] for k in ck], color=it_colour(i), s=18, zorder=3,
+                       label=f"iteration {i} ($\\rho$ = {spearman(cn, [r[k] for k in ck]):+.2f})")
+        for k in ck:
+            txt = ("Δ" + ",".join(map(str, k[1:]))) if k[0] == "plane" else ("d" + ",".join(map(str, k[1:])))
+            ax.annotate(txt, (coupling[k], ratios[0][k]), fontsize=6.5, xytext=(3, 2), textcoords="offset points",
+                        color=PALETTE["mlem"])
+        ax.axhline(1, color=PALETTE["mlem"], lw=0.8, ls="--")
+        ax.set_yscale("log")
+        ax.set_xlabel("coupling $C_n$ (mean over the type's plane pairs)")
+        ax.set_ylabel("learned weight / initial")
+        ax.legend(frameon=False)
+        clean(ax, "both")
+        save(fig, out, "vs_coupling")
+
+
+    def evolution_figure(hist, keys, inits, out):
+        """Family = colour (as in the summary figure); within a family, lighter = further apart."""
+        if not hist:
+            return
+        n_it = len(inits)
+        fig, axes = plt.subplots(1, n_it, figsize=(3.2 * n_it, 2.8), sharey=True, squeeze=False)
+        epochs = [e + 1 for e, _ in hist]
+        for i, ax in enumerate(axes[0]):
+            for fam, name, colour in FAMILIES:
+                fk = sorted([k for k in keys if k[0] == fam], key=lambda k: k[1:])
+                for j, k in enumerate(fk):
+                    ax.plot(epochs, [t[i][k] / inits[i] for _, t in hist], color=colour,
+                            alpha=1 - 0.6 * j / max(1, len(fk) - 1) if len(fk) > 1 else 1.0,
+                            linewidth=1.2, label=name if j == 0 else None)
+            ax.set_yscale("log")
+            ax.set_title(f"iteration {i}", loc="left")
+            ax.set_xlabel("epoch")
+            clean(ax)
+        axes[0][0].set_ylabel("learned weight / initial")
+        axes[0][-1].legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5))
+        save(fig, out, "evolution")
+
+
+    def training_figure(runs, out, experiments=None):
+        """runs: [(experiment name, metrics dict)]; experiments: {name: Experiment} for analysis_lpd's style()."""
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.5, 2.9))
+        for name, mm in runs:
+            h = mm["history"]
+            ep = np.arange(1, len(h["val_loss"]) + 1)
+            st = dict(linewidth=1.6)
+            if experiments and name in experiments:
+                st = style(name, experiments[name], n_points=len(ep))
+            a1.plot(ep, h["val_loss"], label=label(name), **st)
+            a2.plot(ep, h["val_psnr"], label=label(name), **st)
+        a1.set_yscale("log")
+        a1.set_xlabel("epoch"); a1.set_ylabel("validation loss")
+        a2.set_xlabel("epoch"); a2.set_ylabel("validation PSNR (dB)")
+        a2.set_ylim(bottom=min(np.percentile(mm["history"]["val_psnr"], 10) for _, mm in runs))
+        for ax in (a1, a2):
+            clean(ax)
+        a2.legend(frameon=False, loc="center left", bbox_to_anchor=(1.02, 0.5))
+        save(fig, out, "training_curves")
+
+    # ---- draw -------------------------------------------------------------
+    if sh:
+        families_figure(sh, keys, out)
+        shares_figure(sh, keys, coupling, out, views_to_deg)
+    angular_figure(ratios, keys, out)
+    if coupling:
+        coupling_figure(ratios, keys, coupling, out, spearman)
+    evolution_figure(hist, keys, inits, out)
+    training_figure(runs, out, ALL_EXPERIMENTS)
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("run", help="run folder, e.g. outputs/LPD/SmallPETScanner_mrd2/3d_glm_learn_geom_diag_s1_elr20_l10")
+    p.add_argument("run", help="run folder, e.g. outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_elr20_l10")
     p.add_argument("--baselines", nargs="*", default=["3d_glm_shift", "3d_unet3d"],
                    help="experiment names to compare with (same scanner and seed)")
     p.add_argument("--baseline_seed", default=None, help="seed of the baseline runs (default: same as this run)")
@@ -158,10 +417,13 @@ def main():
     n_it = len(tables)
 
     per_node = coupling = None
+    views_to_deg = None
     if not args.no_geometry:
         import torch
         scan = scanner_from_tag(tag, torch.device("cpu"))
         per_node, coupling = rebuild_geometry(scan, exp)
+        V = scan.proj.out_shape[1]                     # views, for the degree labels of long-range edges
+        views_to_deg = {int(round(d / 180 * V)): d for d in (exp.get("long_range_deg") or ())}
 
     # ---- performance -------------------------------------------------------
     base = {}
@@ -196,7 +458,7 @@ def main():
     if per_node:
         L.append(f"{'self-loop':>18} | " + " ".join(f"{'':>6}" for _ in range(n_it)) + f" | {1.0:>5.1f} | "
                  + " ".join(f"{100 * sh[i]['self']:>5.1f}%" for i in range(n_it)) + " |")
-        groups = {"view": "angular", "plane": "plane (same view)", "diag": "diagonal",
+        groups = {"view": "angular", "plane": "plane", "diag": "diagonal",
                   "view_K": "long-range, K-mapped", "view_far": "long-range, bin-to-bin"}
         L += ["", "Share of the aggregated signal by family (iterations " + " / ".join(map(str, range(n_it))) + ")"]
         for fam, name in groups.items():
@@ -234,61 +496,7 @@ def main():
         f.write(text + "\n")
 
     # ---- figures -----------------------------------------------------------
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    colours = plt.rcParams["axes.prop_cycle"].by_key()["color"]
-
-    view_keys = sorted([k for k in keys if k[0] == "view"], key=lambda k: k[1])
-    if view_keys:
-        fig, ax = plt.subplots(figsize=(6, 4))
-        for i in range(n_it):
-            ax.plot([k[1] for k in view_keys], [ratios[i][k] for k in view_keys], "o-", label=f"iteration {i}")
-        ax.axhline(1, color="grey", lw=0.8, ls="--")
-        ax.set_xlabel("views apart (same plane)"); ax.set_ylabel("learned weight / initial")
-        ax.set_title("Angular edges"); ax.legend()
-        fig.tight_layout(); fig.savefig(os.path.join(out, "angular.png"), dpi=200); plt.close(fig)
-
-    if coupling:
-        cmp_keys = [k for k in keys if k in coupling]
-        fig, ax = plt.subplots(figsize=(6.5, 4.5))
-        for i in range(n_it):
-            ax.scatter([coupling[k] for k in cmp_keys], [ratios[i][k] for k in cmp_keys], color=colours[i],
-                       marker="o", label=f"iteration {i} (rho "
-                       f"{spearman([coupling[k] for k in cmp_keys], [ratios[i][k] for k in cmp_keys]):+.2f})")
-        for k in cmp_keys:
-            ax.annotate(" ".join(map(str, k[1:])) if k[0] == "plane" else "d" + " ".join(map(str, k[1:])),
-                        (coupling[k], ratios[0][k]), fontsize=6, alpha=0.7)
-        ax.axhline(1, color="grey", lw=0.8, ls="--")
-        ax.set_xlabel("measured coupling Cn (mean over the type's plane pairs)")
-        ax.set_ylabel("learned weight / initial")
-        ax.set_title("Plane (labels: da db) and diagonal (labels: d k da db) edge types")
-        ax.legend(fontsize=8)
-        fig.tight_layout(); fig.savefig(os.path.join(out, "vs_coupling.png"), dpi=200); plt.close(fig)
-
-    if hist:
-        fig, axes = plt.subplots(1, n_it, figsize=(5 * n_it, 4), sharey=True, squeeze=False)
-        for i, ax in enumerate(axes[0]):
-            for j, k in enumerate(keys):
-                ax.plot([e + 1 for e, _ in hist], [t[i][k] / inits[i] for _, t in hist],
-                        color=colours[j % len(colours)], alpha=0.8,
-                        lw=2 if k[0] == "view_K" else 1,
-                        ls={"view": "-", "plane": "--", "diag": ":", "view_K": "-.", "view_far": "-."}[k[0]])
-            ax.set_yscale("log"); ax.set_title(f"iteration {i}"); ax.set_xlabel("epoch")
-        axes[0][0].set_ylabel("weight / initial (solid: view, dashed: plane, dotted: diag,\n"
-                              "dash-dot: long-range, thick = K-mapped)")
-        fig.tight_layout(); fig.savefig(os.path.join(out, "evolution.png"), dpi=200); plt.close(fig)
-
-    fig, (a1, a2) = plt.subplots(1, 2, figsize=(11, 4))
-    for name, mm in [(exp["name"], m)] + list(base.items()):
-        h = mm["history"]
-        ep = np.arange(1, len(h["val_loss"]) + 1)
-        a1.plot(ep, h["val_loss"], label=name); a2.plot(ep, h["val_psnr"], label=name)
-    a1.set_yscale("log"); a1.set_xlabel("epoch"); a1.set_ylabel("validation loss"); a1.legend(fontsize=8)
-    a2.set_xlabel("epoch"); a2.set_ylabel("validation PSNR (dB)")
-    lo = min(np.percentile(mm["history"]["val_psnr"], 10) for mm in [m] + list(base.values()))
-    a2.set_ylim(bottom=lo)
-    fig.tight_layout(); fig.savefig(os.path.join(out, "training_curves.png"), dpi=200); plt.close(fig)
+    figures(out, keys, ratios, inits, sh, coupling, hist, [(exp["name"], m)] + list(base.items()), views_to_deg)
     print(f"\nSaved summary and figures to {out}")
 
 
