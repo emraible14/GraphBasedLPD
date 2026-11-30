@@ -818,8 +818,8 @@ def plot_noise_sweep(res, models, path, subtitle):
                     draw(ax, agg, label=model_label(m["key"], agg[4]), **style(m["key"], m["exp"]))
             tidy(ax, "Noise level" if r == len(groups) - 1 else "", label, metric if r == 0 else "")
         axes[r, -1].legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False, fontsize=9)
-    fig.suptitle(f"{res['scanner']}: mean over {sw['n_test']} test images; line = mean over seeds, "
-                 f"band = range over seeds ({subtitle})", x=0.03, ha="left", fontsize=12)
+    # fig.suptitle(f"{res['scanner']}: mean over {sw['n_test']} test images; line = mean over seeds, "
+    #              f"band = range over seeds ({subtitle})", x=0.03, ha="left", fontsize=12)
     fig.tight_layout(rect=(0.03, 0, 1, 0.97))
     row_labels(fig, axes[:, 0], [GROUPS[g] for g in groups])
     fig.savefig(path, dpi=200, bbox_inches="tight")
