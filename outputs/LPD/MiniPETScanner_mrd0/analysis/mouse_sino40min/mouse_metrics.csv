@@ -1,0 +1,5 @@
+method,weights,epoch,input_factor,rel_resid,deviance,bias
+MLEM,,,1,0.137856,4.55203,0.973598
+3d_glm_shift_s100_gaps,final,,1,0.134667,13.4225,0.962499
+3d_gunet_shift_s100_gaps,final,,1,0.131297,12.6586,0.968863
+3d_unet3d_s100_gaps,final,,1,0.13537,21.4908,0.980909

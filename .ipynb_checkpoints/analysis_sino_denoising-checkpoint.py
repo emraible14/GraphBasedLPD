@@ -3,7 +3,7 @@ Summarise the sinogram-denoising runs (sino_denoising.py) for the thesis tables.
 Run from the repository root:
 
     python analysis_sino_denoising.py                          # MicroPET, all runs
-    python analysis_sino_denoising.py --scan MicroPET --seed 0
+    python analysis_sino_denoising.py --scan MicroPET --seed 0 1
     python analysis_sino_denoising.py --root outputs/Denoiser --scan MiniPET
 
 For every run folder outputs/Denoiser/<scanner tag>/<name>_s<seed>/ it reads the newest
@@ -17,10 +17,16 @@ For every run folder outputs/Denoiser/<scanner tag>/<name>_s<seed>/ it reads the
 Runs without a metrics file (not finished, or stopped on a non-finite loss) are listed
 separately.
 
+Runs that differ only in the seed (<name>_s0, <name>_s1, ...) are then grouped per model:
+mean and standard deviation over the seeds (sample std, n - 1; 0 for a single run) of the
+final training loss, best and final validation loss and peak memory, with n = number of seeds.
+
 Writes, next to the run folders:
     denoising_summary.csv    one row per run
-    denoising_rows.tex       table rows per dual network, "Graph & memory & train & best val",
-                             lowest best-val loss per network in bold
+    denoising_mean.csv       one row per model: n, mean and std of every quantity
+    denoising_rows.tex       table rows per dual network,
+                             "Graph & memory & train (mean +- std) & best val (mean +- std)",
+                             lowest mean best-val loss per network in bold
 The graph label is built from the run's settings (graph_mode / axial) and printed next to the
 run name, so check it once against your experiment list; use --labels to override.
 """
@@ -39,6 +45,7 @@ sys.path.append(os.getcwd())
 GRAPH_ORDER = ["local", "local+shift", "local+interleave", "local+both", "shift", "interleave", "both"]
 MODEL_NAMES = {"GLM": "SG-GLM", "GUNet": "SG-UNet"}
 AXIAL_NAMES = {"shift": "shift", "interleave": "interleave", "inter": "interleave", "both": "both"}
+STATS = ["final_train", "min_train", "best_val", "final_val", "peak_gb"]     # aggregated over seeds
 
 
 # --------------------------------------------------------------------------- #
@@ -108,6 +115,31 @@ def read_run(folder, labels):
 
 
 # --------------------------------------------------------------------------- #
+# Aggregation over seeds
+# --------------------------------------------------------------------------- #
+def aggregate(rows):
+    """Group finished runs that differ only in the seed (same experiment name) -> one row per
+    model with n, <stat>_mean and <stat>_std (sample std over seeds; 0 for a single run)."""
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["exp"], []).append(r)
+    out = []
+    for exp, rs in groups.items():
+        g = dict(exp=exp, model=rs[0]["model"], graph=rs[0]["graph"], n=len(rs),
+                 seeds=" ".join(str(r["seed"]) for r in rs), params=rs[0]["params"],
+                 epochs=" ".join(sorted({str(r["epochs"]) for r in rs})))
+        for k in STATS:
+            v = np.array([r[k] for r in rs if r.get(k) is not None], float)
+            g[k + "_mean"] = float(v.mean()) if v.size else None
+            g[k + "_std"] = float(v.std(ddof=1)) if v.size > 1 else (0.0 if v.size else None)
+        if len({r["params"] for r in rs}) > 1:
+            print(f"  WARNING: {exp}: parameter counts differ between seeds "
+                  f"({', '.join(str(r['params']) for r in rs)}); the runs may use different settings")
+        out.append(g)
+    return sorted(out, key=lambda g: sort_key(dict(g, seed=0)))
+
+
+# --------------------------------------------------------------------------- #
 # Output
 # --------------------------------------------------------------------------- #
 def sort_key(r):
@@ -120,27 +152,82 @@ def fmt(x, spec):
     return "-" if x is None else format(x, spec)
 
 
-def latex_rows(rows):
-    """Rows per dual network for the thesis tables; best val bold per network."""
+def pm(mean, std, n, spec=".3e", std_spec=".1e"):
+    """'mean +- std' for the console; just the mean for a single run."""
+    if mean is None:
+        return "-"
+    return f"{mean:{spec}}" if n < 2 else f"{mean:{spec}} ± {std:{std_spec}}"
+
+
+def tex_pm(mean, std, n, spec=".3e", std_spec=".1e"):
+    """Cell in the style of the other thesis tables: 1.090e-01 $\\pm$ 3.1e-03 (no +- for n = 1)."""
+    if mean is None:
+        return "--"
+    return f"{mean:{spec}}" if n < 2 else f"{mean:{spec}} $\\pm$ {std:{std_spec}}"
+
+
+def latex_rows(groups):
+    """Rows per dual network for the thesis tables; lowest mean best-val loss in bold."""
     out = []
-    for model in sorted({r["model"] for r in rows}, key=lambda m: list(MODEL_NAMES).index(m)
+    for model in sorted({g["model"] for g in groups}, key=lambda m: list(MODEL_NAMES).index(m)
                         if m in MODEL_NAMES else 9):
-        rs = [r for r in rows if r["model"] == model]
-        best = min(r["best_val"] for r in rs)
-        out.append(f"% {MODEL_NAMES.get(model, model)}: Graph & Peak training memory & "
-                   f"Training loss (final epoch) & Validation loss (best)")
+        gs = [g for g in groups if g["model"] == model]
+        best = min(g["best_val_mean"] for g in gs)
+        ns = sorted({g["n"] for g in gs})
+        out.append(f"% {MODEL_NAMES.get(model, model)}: Graph & Peak training memory & Training loss (final epoch) "
+                   f"& Validation loss (best); mean +- std over seeds, n = {', '.join(map(str, ns))}")
         planar_started = False
-        for r in rs:
-            if not r["graph"].startswith("local") and not planar_started:
+        for g in gs:
+            if not g["graph"].startswith("local") and not planar_started:
                 out.append("\\midrule")
                 planar_started = True
-            val = f"{r['best_val']:.3e}"
-            if r["best_val"] == best:
+            val = tex_pm(g["best_val_mean"], g["best_val_std"], g["n"])
+            if g["best_val_mean"] == best:
                 val = f"\\textbf{{{val}}}"
-            mem = f"{r['peak_gb']:.2f} GB" if r["peak_gb"] is not None else "--"
-            out.append(f"{r['graph']} & {mem} & {r['final_train']:.3e} & {val} \\\\")
+            mem = f"{g['peak_gb_mean']:.2f} GB" if g["peak_gb_mean"] is not None else "--"
+            train = tex_pm(g["final_train_mean"], g["final_train_std"], g["n"])
+            out.append(f"{g['graph']} & {mem} & {train} & {val} \\\\" + (f"   % n = {g['n']}" if len(ns) > 1 else ""))
         out.append("")
     return "\n".join(out)
+
+
+def print_runs(done, missing):
+    head = (f"{'run':<26} {'model':<6} {'graph':<17} {'(mode / axial)':<20} {'ep':>4} {'final train':>11} "
+            f"{'min train':>10} {'best val':>10} {'@ep':>4} {'final val':>10} {'peak':>8} {'params':>10}")
+    print(head)
+    print("-" * len(head))
+    last_model = None
+    for r in done:
+        if last_model is not None and r["model"] != last_model:
+            print()
+        last_model = r["model"]
+        settings = "({} / {})".format(r["graph_mode"], r["axial"])
+        mem = fmt(r["peak_gb"], ".2f") + " GB" if r["peak_gb"] else "-"
+        print(f"{r['run']:<26} {r['model']:<6} {r['graph']:<17} {settings:<20} "
+              f"{r['epochs']:>4} {r['final_train']:>11.3e} {r['min_train']:>10.3e} {r['best_val']:>10.3e} "
+              f"{r['best_epoch']:>4} {r['final_val']:>10.3e} "
+              f"{mem:>8} {fmt(r['params'], ','):>10}")
+    if missing:
+        print("\nno metrics file (not finished, or stopped on a non-finite loss): "
+              + ", ".join(r["run"] for r in missing))
+
+
+def print_groups(groups):
+    head = (f"{'model':<6} {'graph':<17} {'n':>2} {'seeds':<10} {'final train':>22} {'best val':>22} "
+            f"{'final val':>22} {'peak':>16}")
+    print(head)
+    print("-" * len(head))
+    last_model = None
+    for g in groups:
+        if last_model is not None and g["model"] != last_model:
+            print()
+        last_model = g["model"]
+        peak = (pm(g["peak_gb_mean"], g["peak_gb_std"], g["n"], ".2f", ".2f") + " GB"
+                if g["peak_gb_mean"] is not None else "-")
+        print(f"{g['model']:<6} {g['graph']:<17} {g['n']:>2} {g['seeds']:<10} "
+              f"{pm(g['final_train_mean'], g['final_train_std'], g['n']):>22} "
+              f"{pm(g['best_val_mean'], g['best_val_std'], g['n']):>22} "
+              f"{pm(g['final_val_mean'], g['final_val_std'], g['n']):>22} {peak:>16}")
 
 
 def main():
@@ -149,7 +236,7 @@ def main():
     p.add_argument("--scan", default="MicroPET", help="scanner folder prefix, e.g. MicroPET -> MicroPETScanner_mrd2")
     p.add_argument("--seed", type=int, nargs="*", default=None, help="only these training seeds (default: all)")
     p.add_argument("--labels", nargs="*", default=[], metavar="RUN=LABEL",
-                   help="override graph labels, e.g. glm_shift_only=shift")
+                   help="override graph labels, e.g. glm_shift_only=shift (RUN = name without _s<seed>)")
     args = p.parse_args()
     labels = dict(x.split("=", 1) for x in args.labels)
 
@@ -166,26 +253,13 @@ def main():
         missing = [r for r in rows if not r["finished"]]
 
         print(f"\n{scan_dir}: {len(done)} finished runs")
-        head = (f"{'run':<26} {'model':<6} {'graph':<17} {'(mode / axial)':<20} {'ep':>4} {'final train':>11} "
-                f"{'min train':>10} {'best val':>10} {'@ep':>4} {'final val':>10} {'peak':>8} {'params':>10}")
-        print(head)
-        print("-" * len(head))
-        last_model = None
-        for r in done:
-            if last_model is not None and r["model"] != last_model:
-                print()
-            last_model = r["model"]
-            settings = "({} / {})".format(r["graph_mode"], r["axial"])
-            mem = fmt(r["peak_gb"], ".2f") + " GB" if r["peak_gb"] else "-"
-            print(f"{r['run']:<26} {r['model']:<6} {r['graph']:<17} {settings:<20} "
-                  f"{r['epochs']:>4} {r['final_train']:>11.3e} {r['min_train']:>10.3e} {r['best_val']:>10.3e} "
-                  f"{r['best_epoch']:>4} {r['final_val']:>10.3e} "
-                  f"{mem:>8} {fmt(r['params'], ','):>10}")
-        if missing:
-            print("\nno metrics file (not finished, or stopped on a non-finite loss): "
-                  + ", ".join(r["run"] for r in missing))
+        print_runs(done, missing)
         if not done:
             continue
+
+        groups = aggregate(done)
+        print(f"\nPer model: mean ± std over seeds (sample std; single runs show the value only)")
+        print_groups(groups)
 
         csv_path = os.path.join(scan_dir, "denoising_summary.csv")
         cols = ["run", "exp", "seed", "model", "graph", "graph_mode", "axial", "epochs", "final_train",
@@ -194,12 +268,21 @@ def main():
             w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
             w.writeheader()
             w.writerows(done)
-        tex = latex_rows(done)
+
+        mean_path = os.path.join(scan_dir, "denoising_mean.csv")
+        mcols = ["exp", "model", "graph", "n", "seeds", "epochs", "params"] + \
+                [k + s for k in STATS for s in ("_mean", "_std")]
+        with open(mean_path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=mcols, extrasaction="ignore")
+            w.writeheader()
+            w.writerows(groups)
+
+        tex = latex_rows(groups)
         tex_path = os.path.join(scan_dir, "denoising_rows.tex")
         with open(tex_path, "w") as f:
             f.write(tex)
         print(f"\nLaTeX rows ({tex_path}):\n\n{tex}")
-        print(f"Saved {csv_path}")
+        print(f"Saved {csv_path}, {mean_path}")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """
 LPD experiments: UNet primal networks with UNet / GLM / GUNet dual networks.
- 
+
 Families (only the dual changes within a family):
     2d       UNet2D primal  +  UNet2D | GLM-local | GUNet-local
     3d       UNet3D primal  +  UNet3D | GLM-axial-shift | GUNet-axial-shift
@@ -25,6 +25,11 @@ Usage
     python lpd_training.py --only 3d_glm_learn_grid --scan MiniPETSlab
     python lpd_training.py --smoke --smoke_steps 5 --only 3d_glm_learn_loose 3d_glm_learn_loose_diag
                                                         # cost of the diagonal edges (time / memory per step)
+
+Fine-tuning with detector gaps (any experiment; --freeze_edges keeps a learned graph fixed):
+    python lpd_training.py --only 3d_glm_learn_all --scan MiniPET --seed 100 \\
+        --init_weights outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_elr20_l10/<file>_final_weights.pt \\
+        --gap_mask data/gap_mask_minipet.pt --suffix _gaps --freeze_edges --epochs <N>
 """
 import argparse
 import gc
@@ -49,9 +54,9 @@ from loguru import logger
 from torch.nn.utils import clip_grad_norm_
 from torch.utils.data import DataLoader
 from tqdm import tqdm
- 
+
 sys.path.append(os.getcwd())
- 
+
 from models.glm import GLMNetwork, LearnedEdgeWeights
 from models.gunet import GUNet
 from models.lpd import LPD, GraphDual
@@ -66,7 +71,7 @@ from utils.training_utils import central_direct_plane, central_slice_metrics, ge
 # --------------------------------------------------------------------------- #
 # Configuration
 # --------------------------------------------------------------------------- #
- 
+
 # Architecture parameters
 NUM_LPD_ITERATIONS: int = 3
 UNET_FEATURES, UNET_KERNEL, UNET_LAYERS = 32, 3, 3
@@ -94,7 +99,7 @@ BATCH_SIZE: int = 4            # effective batch (one optimizer step)
 ACCUM_STEPS: int = 2           # micro-batches per step -> micro-batch = BATCH_SIZE // ACCUM_STEPS
 N_IMGS: int = 500
 N_IMGS_VAL: int = 100
-POOL_SIZE = 5000
+POOL_SIZE = 2000
 PHANTOM_BOX_MM: float = 80.0   # cube (mm) the random ellipsoids and Shepp-Logan are defined in
 BLUR_SIGMA_MM: float = 0.7     # isotropic Gaussian blur (mm); FWHM ≈ 1.65 mm, close to the MiniPET-II system resolution
 # Noise and blur parameters
@@ -161,7 +166,7 @@ def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, titl
     sino_noisy = np.squeeze(sino_noisy.detach().float().cpu().numpy())   # (R, V, P)
     d = img_clean.shape[1] // 2
     vmax = max(float(img_clean[:, d, :].max()), 1e-6)
- 
+
     fig, axes = plt.subplots(1, 4, figsize=(16, 4))
     fig.suptitle(title)
 
@@ -188,8 +193,8 @@ def show_lpd_reconstruction(img_clean, sino_noisy, recon, sino_plane, path, titl
 def dual_in_channels(i: int) -> int:
     """LPD dual input: [g, h] at i=0 -> 1 channel (g only); then [g, h_0..h_{i-1}, A f] -> i + 2."""
     return 1 if i == 0 else i + 2
- 
- 
+
+
 def build_unets(kind: str, n_iter: int, in_channels, dual: bool) -> nn.ModuleList:
     # cls, norm = (UNet2D, nn.BatchNorm2d) if kind == "UNet2D" else (UNet3D, nn.BatchNorm3d)
     cls = UNet2D if kind == "UNet2D" else UNet3D
@@ -200,12 +205,12 @@ def build_unets(kind: str, n_iter: int, in_channels, dual: bool) -> nn.ModuleLis
             activation=nn.ReLU, normalization=norm, dual=dual)
         for i in range(n_iter)
     ])
- 
- 
+
+
 def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
     if exp.dual in ("UNet2D", "UNet3D"):
         return build_unets(exp.dual, n_iter, dual_in_channels, dual=True)
- 
+
     if exp.dual == "GLM":
         init_w = None
         if exp.learn_graph is None:
@@ -244,7 +249,7 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
                       graph=graph)
             for i in range(n_iter)
         ])
- 
+
     if exp.dual == "GUNet":
         # local family keeps planes separate (2D analogue); axial family pools them too (3D analogue)
         hier = build_hierarchy(scan, levels=GUNET_LEVELS, mode=exp.graph_mode, axial=exp.axial,
@@ -254,19 +259,19 @@ def build_duals(exp: Experiment, n_iter: int, scan, device) -> nn.ModuleList:
             GraphDual(GUNet(in_channels=dual_in_channels(i), out_channels=1,
                             num_levels=GUNET_LEVELS, modules_per_block=GUNET_MODULES,
                             features_start=GUNET_FEATURES, kernel_size=GUNET_KERNEL,
-                            final_activation=None, checkpointing=GUNET_CHECKPOINTING, 
+                            final_activation=None, checkpointing=GUNET_CHECKPOINTING,
                             cached=CACHED, norm_groups=NORM_GROUPS),
                       hier=hier)
             for i in range(n_iter)
         ])
- 
+
     raise ValueError(f"unknown dual model {exp.dual!r}")
- 
- 
+
+
 def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
     primal_layers = build_unets(exp.primal, NUM_LPD_ITERATIONS, lambda i: i + 1, dual=False)
     dual_layers = build_duals(exp, NUM_LPD_ITERATIONS, scan, device)
-    
+
     model = LPD(
         n_iter=NUM_LPD_ITERATIONS,
         projector=scan.proj,
@@ -278,7 +283,7 @@ def build_model(exp: Experiment, scan, norm_value: float, device) -> LPD:
         checkpoint_primal_iters=CKPT_PRIMAL_ITERS[exp.primal],
         checkpoint_dual_iters=((0, 1) if exp.glm_hidden == 64 else CKPT_DUAL_ITERS[exp.dual]),
     ).to(device)
- 
+
     n = lambda m: sum(p.numel() for p in m.parameters())
     logger.info(f"Parameters - primal {n(primal_layers):,} | dual {n(dual_layers):,} | total {n(model):,}")
     return model
@@ -313,7 +318,8 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
                    + ("_pre" if args.pretrained_dual0 else "")
                    + (f"_elr{args.edge_lr_mult:g}_l1{exp.edge_l1:g}" if exp.learn_graph is not None else "")
                    + (f"_diag{exp.diag_views}" if args.diag_views is not None and exp.learn_graph is not None else ""))
-    if args.resume and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
+    # the folder may not exist yet (first run of a new experiment / fine-tune)
+    if args.resume and os.path.isdir(output_path) and any(f.endswith("_metrics.pkl") for f in os.listdir(output_path)):
         print(f"{exp.name} already finished, skipping")
         return
     os.makedirs(output_path, exist_ok=True)
@@ -324,7 +330,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         logger.info(f"Wrap check (best should be ~adjacent_views): {check_wrap(scan)}")
 
     model = build_model(exp, scan, norm_value, device)
-    
+
     if args.init_weights:
         model.load_state_dict(torch.load(args.init_weights, map_location=device), strict=True)
         logger.info(f"Fine-tuning from {args.init_weights}")
@@ -336,7 +342,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
             raise ValueError(f"gap mask {tuple(gap_mask.shape)} != sinogram {(R, V)}")
         logger.info(f"Gaps in {args.gap_prob:.0%} of training samples, all validation samples "
                     f"({100 * (1 - gap_mask.float().mean()):.1f}% of bins)")
-        
+
     def add_gaps(sino, prob):
         """Zero the detector gaps in a fraction prob of the samples; sino (b, 1, R, V, P)."""
         if gap_mask is None:
@@ -344,12 +350,12 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         use = torch.rand(sino.shape[0], device=sino.device) < prob
         gaps = (~gap_mask)[None, None, :, :, None] & use[:, None, None, None, None]
         return sino.masked_fill(gaps, 0.0)
-    
+
     if args.pretrained_dual0:
         state = torch.load(args.pretrained_dual0, map_location=device)
         model.dual_layers[0].net.load_state_dict(state, strict=True)
         logger.info(f"Loaded pretrained Xi_0 from {args.pretrained_dual0}")
-    
+
 
     # weight decay on >1D weights only (skip biases / norm / scalar alphas)
     # learned edge weights get their own group: no weight decay, EDGE_LR_MULT x the learning rate
@@ -363,11 +369,18 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         {'params': no_decay, 'weight_decay': 0}
     ]
     max_lrs = [LEARNING_RATE, LEARNING_RATE] if args.init_weights else [MAX_LR, MAX_LR]
-    if edge:
+    if edge and args.freeze_edges:
+        # keep the learned graph fixed (e.g. gap fine-tuning): no gradients, not in the optimizer
+        for p in edge:
+            p.requires_grad_(False)
+        logger.info(f"Edge weights frozen ({sum(p.numel() for p in edge)} parameters)")
+    elif edge:
         groups.append({'params': edge, 'weight_decay': 0})
-        max_lrs.append(MAX_LR * args.edge_lr_mult)
+        # fine-tuning lowers the edge learning rate like the networks' (LEARNING_RATE instead of MAX_LR)
+        edge_max = (LEARNING_RATE if args.init_weights else MAX_LR) * args.edge_lr_mult
+        max_lrs.append(edge_max)
         logger.info(f"Edge weights: {sum(p.numel() for p in edge)} parameters, "
-                    f"learning rate x{args.edge_lr_mult:g} (max {MAX_LR * args.edge_lr_mult:.1e})")
+                    f"learning rate x{args.edge_lr_mult:g} (max {edge_max:.1e})")
     optimizer = torch.optim.AdamW(groups, lr=LEARNING_RATE)
     lr_scheduler = torch.optim.lr_scheduler.OneCycleLR(optimizer,
                           max_lr=max_lrs,
@@ -397,7 +410,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         model.train()
         n = len(val_loader)
         return loss / n, psnr / n, ssim / n
- 
+
     @torch.no_grad()
     def shepp_logan(epoch):
         model.eval()
@@ -421,7 +434,7 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
     ckpt_path = f"{output_path}/resume.pt"
     history = {k: [] for k in ("train_loss", "val_loss", "val_psnr", "val_ssim", "sl_loss")}
     best_val, start_epoch = float("inf"), 0
-    
+
     if args.resume and os.path.exists(ckpt_path):
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
@@ -432,15 +445,15 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
         start_epoch = ck["epoch"] + 1
         logger.info(f"Resumed from epoch {start_epoch}")
 
-    
+
     for epoch in tqdm(range(start_epoch, args.epochs)):
         train_loader.dataset.set_epoch(epoch)
         torch.cuda.reset_peak_memory_stats()
-        
+
         model.train()
         running_loss = 0.0
         bad_batches, n_good = 0, 0
-        
+
         optimizer.zero_grad(set_to_none=True)
         n_micro = len(train_loader)
         for k, (sino_noisy, _, img_clean) in enumerate(train_loader):
@@ -477,11 +490,11 @@ def train(exp: Experiment, scan: Scanner, norm_value, device, data_device, train
                 if not torch.isfinite(grad_norm):
                     bad_batches += 1
                 optimizer.zero_grad(set_to_none=True)
-        
+
         running_loss /= max(n_good, 1)  # divide by n_good to ignore bad batches
         if bad_batches:
             logger.warning(f"Epoch {epoch + 1}: {bad_batches} non-finite batches skipped (loss scale {scaler.get_scale():.0f})")
-    
+
         val_loss, val_psnr, val_ssim = evaluate()
         if not np.isfinite(val_loss):
             logger.error(f"Epoch {epoch + 1}: validation loss is {val_loss}; stopping. "
@@ -602,7 +615,7 @@ def smoke(exp: Experiment, scan, norm_value, device, data_device, args) -> bool:
             torch.cuda.empty_cache()
         elif device.type == "mps":
             torch.mps.empty_cache()
-    
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -629,6 +642,8 @@ if __name__ == "__main__":
                         help="learning-rate multiplier of the learned edge weights")
     parser.add_argument("--edge_l1", type=float, default=0,
                         help="sparsity weight for learned-graph experiments (default: Experiment.edge_l1)")
+    parser.add_argument("--freeze_edges", action="store_true",
+                        help="learned graphs: keep the edge weights fixed (e.g. when fine-tuning with gaps)")
     parser.add_argument("--init_weights", default=None, help="start from these weights (fine-tuning)")
     parser.add_argument("--gap_mask", default=None, help="(R, V) bool mask, True = measured (data/gap_mask_minipet.pt)")
     parser.add_argument("--gap_prob", type=float, default=0.5, help="fraction of training samples with gaps")
@@ -653,7 +668,7 @@ if __name__ == "__main__":
     # If an error occurs, default to CPU
     except Exception as e:
         device = torch.device("cpu")
-        print(f"Error initializing device: {e}. Defaulting to CPU.")   
+        print(f"Error initializing device: {e}. Defaulting to CPU.")
 
     data_device = torch.device("cpu") if device.type == "mps" else device # scanner, projector, dataset
     print(f"Using {device} (projector / data on {data_device})")
@@ -688,7 +703,7 @@ if __name__ == "__main__":
     val_pool = load_or_make_pool(f"data/pool_{scan.tag()}_box{PHANTOM_BOX_MM:g}mm_val_s{args.data_seed}.pt",
                                  N_IMGS_VAL, tuple(scan.proj.in_shape), seed=args.data_seed + 1000,
                                  voxel_size=scan.VOXEL_SIZE, box_mm=PHANTOM_BOX_MM)
-    
+
     train_set = PooledEllipsoids(train_pool, scan.proj, data_device, N_IMGS, noise_interval=NOISE_INTERVAL,
                                  blur_sigma_mm=BLUR_SIGMA_MM, seed=args.seed)
     val_set = PooledEllipsoids(val_pool, scan.proj, data_device, N_IMGS_VAL, noise_interval=NOISE_INTERVAL,
@@ -696,7 +711,7 @@ if __name__ == "__main__":
 
     train_loader = DataLoader(train_set, batch_size=BATCH_SIZE // ACCUM_STEPS, shuffle=False)
     val_loader = DataLoader(val_set, batch_size=BATCH_SIZE, shuffle=False)
- 
+
     for exp in experiments:
         try:
             train(exp, scan, norm_value, device, data_device, train_loader, val_loader, args)
