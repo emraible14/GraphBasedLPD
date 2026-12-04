@@ -5,18 +5,28 @@ The image is blurred and projected like the training data (BLUR_SIGMA_MM), Poiss
 at each --noise level, and every run (all seeds; final and best-validation weights) and MLEM
 reconstruct it. Runs, seeds and weights are found exactly as in analysis_lpd.py.
 
+MLEM baseline (--mlem_iters), as in analysis_lpd.py
+    auto (default): at every noise level MLEM is run up to --mlem_max_iters iterations and the
+    iteration count with the lowest error to the true image (--mlem_criterion: MSE, which also
+    maximises PSNR, or SSIM) is used, so every noise level gets its own count. The true image is
+    used to choose it (an oracle), so MLEM is a best-case baseline. A number (e.g. --mlem_iters 20)
+    uses that fixed count at every level; 0 disables MLEM.
+
 Usage (from the project root)
     python analysis_xcat.py --xcat data/xcat_MiniPETScanner_mrd0_f0_z325.pt --train_scan MiniPET
     python analysis_xcat.py --xcat data/xcat_... --train_scan MiniPET --noise 0.25 0.5 1.0
     python analysis_xcat.py --xcat data/xcat_... --train_scan MiniPETSlab --slab_rings 12 --scan MiniPET
     python analysis_xcat.py --xcat data/xcat_... --train_scan MiniPET --replot     # figures from the cache
     python analysis_xcat.py --xcat data/xcat_... --train_scan MiniPET --seed 100   # only the runs of seed 100
+    python analysis_xcat.py --xcat data/xcat_... --train_scan MiniPET --mlem_iters 20   # fixed MLEM count
 
 Outputs in outputs/LPD/<training scanner>/analysis/xcat/
     xcat_nu<noise>_<scanner>_<weights>_s<seed>.png   truth, sinograms, MLEM and every model (one seed)
     xcat_views_nu<noise>_<scanner>_<weights>_s<seed>.png
                                                        one row per model: axial slice and the two
                                                        orthogonal slices (axis vertical / horizontal)
+    xcat_mlem_iterations_<scanner>.png                 MLEM error vs iteration per noise level, with
+                                                       the chosen count (--mlem_iters auto)
     xcat_metrics_<scanner>.csv                         MSE / PSNR / SSIM per model, seed, weights, noise
     cache_xcat_<scanner>_<weights>.pkl                 computed results, merged across runs
 
@@ -48,24 +58,30 @@ sys.path.append(os.getcwd())
 
 from analysis_lpd import (GROUPS, METRICS, WEIGHT_LABEL, all_seeds, central, display, find_runs, group, group_models,
                           set_labels,
-                          load_states, mlem, poisson_noise, row_labels, seed_columns, seed_stats, seed_tag,
+                          load_states, mlem_auto, mlem_name, plot_mlem_iterations, poisson_noise, row_labels,
+                          seed_columns, seed_stats, seed_tag,
                           volume_metrics, metric_text, overview_figure)
 from lpd_training import BLUR_SIGMA_MM, build_model
 from utils.scanners import get_scan
 from utils.training_utils import blur_mm, central_direct_plane
 
 SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab", "MicroPET"]
-CACHE_VERSION = 2          # 2: three orthogonal slices per reconstruction
+CACHE_VERSION = 3          # 2: three orthogonal slices per reconstruction; 3: MLEM count per noise level
 
 
 def scan_label(name, args):
     return f"{name}{args.slab_rings}" if name == "MiniPETSlab" else name
 
 
+def mlem_setting(args):
+    return (("auto", int(args.mlem_max_iters), args.mlem_criterion) if args.mlem_iters == "auto"
+            else int(args.mlem_iters))
+
+
 def data_key(args):
     """A cache made with another image / MLEM / noise seed is ignored."""
     return (CACHE_VERSION, os.path.abspath(args.xcat), os.path.getmtime(args.xcat), float(BLUR_SIGMA_MM),
-            int(args.mlem_iters), int(args.noise_seed), args.views_at)
+            mlem_setting(args), int(args.noise_seed), args.views_at)
 
 
 def case_key(nl):
@@ -75,6 +91,11 @@ def case_key(nl):
 def noise_seed(args, nl):
     """Depends only on the noise level, not on its position in --noise."""
     return args.noise_seed * 100_000 + int(round(nl * 1000))
+
+
+def case_mlem_label(res, case):
+    """'MLEM (k it.)' with the count used at this noise level."""
+    return mlem_name(case.get("mlem_iters", res.get("mlem_iters")))
 
 
 def view_point(img, where):
@@ -123,14 +144,18 @@ def evaluate(scan_name, img, runs, states_by_kind, levels, args, device, data_de
             "truth": {"image": central(img), "views": views(img, at), "vmax": float(img.max()),
                       "sino": clean[:, :, plane].cpu().numpy()},
             "cases": {}}
+    use_mlem = args.mlem_iters == "auto" or int(args.mlem_iters) > 0
     for nl in levels:
         case = {"noise": nl, "input": noisy[nl][:, :, plane].cpu().numpy(), "recons": {}, "metrics": {}}
-        if args.mlem_iters > 0:
-            rec = mlem(scan.proj, noisy[nl], args.mlem_iters)
+        if use_mlem:
+            # auto: the count with the lowest error to the true image at this noise level
+            k, (rec,), curve = mlem_auto(scan.proj, [noisy[nl]], [img], args)
             case["recons"]["MLEM"] = views(rec, at)
             case["metrics"]["MLEM"] = {m: float(v[0]) for m, v in volume_metrics(rec[None], img[None]).items()}
+            case["mlem_iters"], case["mlem_curve"] = k, curve
+            print(f"[{scan_name}] MLEM at noise level {nl:g}: {k} iterations")
         base["cases"][case_key(nl)] = case
-    print(f"[{scan_name}] projected the XCAT image; MLEM done ({args.mlem_iters} it.)")
+    print(f"[{scan_name}] projected the XCAT image; MLEM done")
 
     results = {}
     for kind, states in states_by_kind.items():
@@ -209,7 +234,7 @@ def plot_case(res, key, columns, path, subtitle):
     if "MLEM" in case["recons"]:
         mt = case["metrics"]["MLEM"]
         show(fig.add_subplot(gs[0, 3]), case["recons"]["MLEM"]["axial"],
-             f"MLEM ({res['mlem_iters']} it.)\n{metric_text(mt)}")
+             f"{case_mlem_label(res, case)}\n{metric_text(mt)}")
     first = []
     for r, (g, items) in enumerate(groups.items(), start=1):
         for c, (folder, k) in enumerate(items):
@@ -236,7 +261,7 @@ def plot_views(res, key, columns, path, subtitle):
     D = tv["W"].shape[0]
     rows = [("True image", tv, None)]
     if "MLEM" in case["recons"]:
-        rows.append((f"MLEM ({res['mlem_iters']} it.)", case["recons"]["MLEM"], case["metrics"]["MLEM"]))
+        rows.append((case_mlem_label(res, case), case["recons"]["MLEM"], case["metrics"]["MLEM"]))
     rows += [(k, case["recons"][f], case["metrics"][f]) for f, k, _ in columns]
     vmax = res["truth"].get("vmax", 1.0)                    # max of the whole true volume (1 after prepare_xcat)
 
@@ -275,6 +300,14 @@ def plot_views(res, key, columns, path, subtitle):
     plt.close(fig)
 
 
+def plot_mlem_curves(res, path):
+    """MLEM error vs iteration at every noise level, with the chosen count (auto only)."""
+    cases = {key: {"title": f"XCAT, $\\nu$ = {c['noise']:g}", "mlem_curve": c["mlem_curve"]}
+             for key, c in sorted(res["cases"].items(), key=lambda kv: kv[1]["noise"]) if c.get("mlem_curve")}
+    if cases:
+        plot_mlem_iterations({"sl_cases": cases}, path)
+
+
 def write_csv(res_by_kind, models, path):
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -282,7 +315,8 @@ def write_csv(res_by_kind, models, path):
         for i, (kind, res) in enumerate(res_by_kind.items()):
             for key, case in res["cases"].items():
                 if "MLEM" in case["metrics"] and i == 0:             # MLEM does not depend on the weights
-                    w.writerow(["MLEM", "MLEM", "", "", "", case["noise"], *(f"{case['metrics']['MLEM'][m]:.6g}" for m in METRICS)])
+                    w.writerow(["MLEM", case_mlem_label(res, case), "", "", "", case["noise"],
+                                *(f"{case['metrics']['MLEM'][m]:.6g}" for m in METRICS)])
                 for m in models:
                     for s, folder, _ in m["members"]:
                         if folder in case["metrics"]:
@@ -297,7 +331,7 @@ def print_summary(res, models):
         print(f"  {'model':32s} {'MSE':>21s}  {'PSNR':>15s}  {'SSIM':>14s}")
         rows = []
         if "MLEM" in case["metrics"]:
-            rows.append(("MLEM", {m: [case["metrics"]["MLEM"][m]] for m in METRICS}))
+            rows.append((case_mlem_label(res, case), {m: [case["metrics"]["MLEM"][m]] for m in METRICS}))
         for m in models:
             vals = [case["metrics"][f] for _, f, _ in m["members"] if f in case["metrics"]]
             if vals:
@@ -325,7 +359,14 @@ if __name__ == "__main__":
     p.add_argument("--seeds", "--seed", dest="seeds", type=int, nargs="+", default=None,
                    help="training seed(s) of the runs to analyse, e.g. --seed 100 (default: all seeds)")
     p.add_argument("--only", nargs="*", default=None, help="models: folder names or names without _s<seed>")
-    p.add_argument("--mlem_iters", type=int, default=20, help="0 disables MLEM")
+    p.add_argument("--mlem_iters", default="auto",
+                   help="'auto' (default): best iteration count per noise level, see --mlem_max_iters / "
+                        "--mlem_criterion; a number: that fixed count everywhere; 0 disables MLEM")
+    p.add_argument("--mlem_max_iters", type=int, default=100, help="auto: largest iteration count tried")
+    p.add_argument("--mlem_criterion", default="MSE", choices=["MSE", "SSIM"],
+                   help="auto: pick the count with the lowest MSE (= highest PSNR) or the highest SSIM")
+    p.add_argument("--mlem_every", type=int, default=5,
+                   help="auto with SSIM: evaluate SSIM every this many iterations (3D SSIM is slow)")
     p.add_argument("--noise_seed", type=int, default=0, help="seed of the Poisson noise realisation")
     p.add_argument("--replot", action="store_true", help="redraw figures from the cache only")
     p.add_argument("--recompute", action="store_true", help="recompute all noise levels, even if cached")
@@ -333,6 +374,8 @@ if __name__ == "__main__":
                    help="slices through the hottest region (default) or the centre of the volume")
     p.add_argument("--force_cpu", action="store_true")
     args = p.parse_args()
+    if args.mlem_iters != "auto":
+        args.mlem_iters = int(args.mlem_iters)
 
     logger.remove(); logger.add(sys.stderr, level="WARNING")
     device = torch.device("cpu" if args.force_cpu or not torch.cuda.is_available() else "cuda")
@@ -410,6 +453,9 @@ if __name__ == "__main__":
                            os.path.join(out_dir, f"xcat_views_{key}_{label}_{kind}_{seed_tag(seed)}.png"),
                            f"{subtitle}, seed {seed}")
         print_summary(res, models)
+    if res_by_kind:                                          # MLEM does not depend on the weights
+        plot_mlem_curves(next(iter(res_by_kind.values())),
+                         os.path.join(out_dir, f"xcat_mlem_iterations_{label}.png"))
     write_csv(res_by_kind, models, os.path.join(out_dir, f"xcat_metrics_{label}.csv"))
     missing = sorted({f for f, _, _ in runs
                       if not any(f in case["recons"] for res in res_by_kind.values() for case in res["cases"].values())})

@@ -38,6 +38,16 @@ Models are always the ones trained on --train_scan (default SmallPET; MiniPETSla
 --slab_rings). Evaluating them on another scanner tests how they transfer to a different
 geometry: the same weights are rebuilt with that scanner's projector, graph and hierarchy.
 
+MLEM baseline (--mlem_iters)
+    auto (default): for every test case, MLEM is run up to --mlem_max_iters iterations and the
+    iteration count with the lowest error to the true image (--mlem_criterion: MSE, which also
+    maximises PSNR, or SSIM) is used, so low-count and ν = 0.5 inputs each get their own count.
+    Cases with several images (one noise level of the sweep, the random shapes) share one count:
+    the one with the lowest mean error over their images. This is the best MLEM can do with the
+    true image known (an oracle), i.e. a favourable baseline. A number (e.g. --mlem_iters 20) uses
+    that fixed count everywhere; 0 disables MLEM. Error vs iteration and the chosen counts:
+    mlem_iterations_<scanner>.png.
+
 Data matches the training pipeline: phantoms in a PHANTOM_BOX_MM cube and an isotropic
 BLUR_SIGMA_MM blur (lpd_training.py). Caches made with other data / MLEM settings are ignored.
 
@@ -90,7 +100,7 @@ from utils.scanners import get_scan
 from utils.training_utils import blur_mm, central_direct_plane, get_shepp_logan_sino
 
 SCANNERS = ["SmallPET", "MiniPET", "MiniPETSlab", "MicroPET"]
-CACHE_VERSION = 3          # bump when the evaluation data changes; old caches are then ignored
+CACHE_VERSION = 4          # bump when the evaluation data changes; old caches are then ignored
 METRICS = ("MSE", "PSNR", "SSIM")
 WEIGHT_LABEL = {"final": "final weights", "best": "best-validation weights"}
 
@@ -578,6 +588,57 @@ def mlem(proj, y, n_iter, eps=1e-8):
     return x
 
 
+@torch.no_grad()
+def mlem_error_curve(proj, y, img, n_iter, criterion="MSE", every=5, eps=1e-8):
+    """Run MLEM for n_iter iterations and record the error to the true image img.
+    MSE after every iteration (cheap, on the device); SSIM, if it is the criterion, only every
+    `every` iterations (and at the last one), since 3D SSIM is slow.
+    Returns {"iters": [k...], "MSE": [...], "SSIM_iters": [...], "SSIM": [...]}."""
+    y = torch.clamp_min(y, 0).float()
+    img = img.to(y.device).float()
+    sens = proj.adjoint(torch.ones_like(y))
+    x = torch.ones(tuple(proj.in_shape), device=y.device, dtype=y.dtype)
+    curve = {"iters": [], "MSE": [], "SSIM_iters": [], "SSIM": []}
+    for k in range(1, n_iter + 1):
+        x = x * proj.adjoint(y / (proj(x) + eps)) / (sens + eps)
+        curve["iters"].append(k)
+        curve["MSE"].append(float(((x - img) ** 2).mean()))
+        if criterion == "SSIM" and (k % every == 0 or k == n_iter):
+            curve["SSIM_iters"].append(k)
+            curve["SSIM"].append(float(volume_metrics(x[None], img[None])["SSIM"][0]))
+    return curve
+
+
+def best_iteration(curves, criterion="MSE"):
+    """Iteration count with the lowest mean MSE (or highest mean SSIM) over one or more curves."""
+    if criterion == "SSIM":
+        ks = curves[0]["SSIM_iters"]
+        return int(ks[int(np.argmax(np.mean([c["SSIM"] for c in curves], axis=0)))])
+    ks = curves[0]["iters"]
+    return int(ks[int(np.argmin(np.mean([c["MSE"] for c in curves], axis=0)))])
+
+
+def mlem_auto(proj, ys, imgs, args):
+    """MLEM with the iteration count chosen on these inputs (shared by all of them).
+    ys / imgs: lists of sinograms / true images. Returns (count, reconstructions, mean curve)."""
+    if args.mlem_iters != "auto":
+        k = int(args.mlem_iters)
+        return k, [mlem(proj, y, k) for y in ys], None
+    curves = [mlem_error_curve(proj, y, im, args.mlem_max_iters, args.mlem_criterion, args.mlem_every)
+              for y, im in zip(ys, imgs)]
+    k = best_iteration(curves, args.mlem_criterion)
+    mean_curve = {"iters": curves[0]["iters"], "MSE": list(np.mean([c["MSE"] for c in curves], axis=0)),
+                  "SSIM_iters": curves[0]["SSIM_iters"],
+                  "SSIM": list(np.mean([c["SSIM"] for c in curves], axis=0)) if curves[0]["SSIM"] else [],
+                  "best": k}
+    return k, [mlem(proj, y, k) for y in ys], mean_curve
+
+
+def mlem_name(it):
+    """Legend / title label of the MLEM baseline."""
+    return "MLEM" if it is None else f"MLEM ({it} it.)"
+
+
 # --------------------------------------------------------------------------- #
 # Metrics
 # --------------------------------------------------------------------------- #
@@ -603,7 +664,9 @@ def scan_label(scan_name, args):
 
 def data_key(args):
     """Identifies the evaluation data; a cache made with another key is recomputed."""
-    return (CACHE_VERSION, float(PHANTOM_BOX_MM), float(BLUR_SIGMA_MM), int(args.mlem_iters),
+    mlem_setting = (("auto", int(args.mlem_max_iters), args.mlem_criterion) if args.mlem_iters == "auto"
+                    else int(args.mlem_iters))
+    return (CACHE_VERSION, float(PHANTOM_BOX_MM), float(BLUR_SIGMA_MM), mlem_setting,
             int(args.test_seed), int(args.noise_seed))
 
 
@@ -674,25 +737,37 @@ def evaluate_scanner(scan_name, runs, states_by_kind, args, device, data_device,
                             for k, (s, t, img, ts) in sl_inputs.items()}
 
     # ---------------- MLEM baselines (independent of the weights: computed once)
-    if args.mlem_iters > 0:
+    # with --mlem_iters auto, every case gets its own iteration count (best error to the true image)
+    if args.mlem_iters == "auto" or int(args.mlem_iters) > 0:
+        how = (f"best of 1..{args.mlem_max_iters} it. by {args.mlem_criterion}" if args.mlem_iters == "auto"
+               else f"{args.mlem_iters} it.")
         if "noise_sweep" in parts and not args.no_sweep_mlem:
-            print(f"[{scan_name}] MLEM on the noise sweep ({args.mlem_iters} it.)")
-            per_level = []
+            print(f"[{scan_name}] MLEM on the noise sweep ({how}, one count per noise level)")
+            per_level, iters, curves = [], [], []
             for j, nl in enumerate(levels):
-                recon = torch.stack([mlem(scan.proj, poisson_noise(sweep_sinos[i], nl, noise_seed(j, i), data_device),
-                                          args.mlem_iters) for i in range(args.n_test)])
-                per_level.append(volume_metrics(recon, sweep_imgs))
+                ys = [poisson_noise(sweep_sinos[i], nl, noise_seed(j, i), data_device) for i in range(args.n_test)]
+                k, recs, curve = mlem_auto(scan.proj, ys, [sweep_imgs[i] for i in range(args.n_test)], args)
+                per_level.append(volume_metrics(torch.stack(recs), sweep_imgs))
+                iters.append(k); curves.append(curve)
             base["sweep"]["mlem"] = {m: np.stack([p[m] for p in per_level]) for m in METRICS}
+            base["sweep"]["mlem_iters"] = np.array(iters)
+            base["sweep"]["mlem_curves"] = curves
+            print(f"[{scan_name}]   MLEM iterations per noise level: "
+                  + ", ".join(f"{nl:g}: {k}" for nl, k in zip(levels, iters)))
         if "shapes" in parts:
-            recs = [mlem(scan.proj, s, args.mlem_iters) for s in sh_noisy]
+            k, recs, curve = mlem_auto(scan.proj, sh_noisy, list(sh_imgs), args)
             base["shapes"]["recons"]["MLEM"] = [central(r) for r in recs]
             mt = volume_metrics(torch.stack(recs), sh_imgs)
             base["shapes"]["metrics"]["MLEM"] = [{m: float(mt[m][i]) for m in mt} for i in range(args.n_shapes)]
-        for k, (s, _, img, _) in sl_inputs.items():
-            rec = mlem(scan.proj, s, args.mlem_iters)
-            case = base["sl_cases"][k]
+            base["shapes"]["mlem_iters"], base["shapes"]["mlem_curve"] = k, curve
+            print(f"[{scan_name}]   MLEM on the random shapes: {k} iterations")
+        for key, (s, _, img, _) in sl_inputs.items():
+            k, (rec,), curve = mlem_auto(scan.proj, [s], [img], args)
+            case = base["sl_cases"][key]
             case["recons"]["MLEM"] = central(rec)
             case["metrics"]["MLEM"] = {m: float(v[0]) for m, v in volume_metrics(rec[None], img[None]).items()}
+            case["mlem_iters"], case["mlem_curve"] = k, curve
+            print(f"[{scan_name}]   MLEM on {key}: {k} iterations")
 
     results = {}
     for kind, states in states_by_kind.items():
@@ -810,8 +885,11 @@ def plot_noise_sweep(res, models, path, subtitle):
         for c_idx, (metric, label) in enumerate(metrics):
             ax = axes[r, c_idx]
             if sw["mlem"] is not None:
-                ax.plot(levels, sw["mlem"][metric].mean(axis=1), label=f"MLEM ({res['mlem_iters']} it.)",
-                        **MLEM_STYLE)
+                its = sw.get("mlem_iters")
+                lab = (f"MLEM ({res['mlem_iters']} it.)" if its is None else
+                       f"MLEM ({int(its.min())} it.)" if its.min() == its.max() else
+                       f"MLEM (best count per level, {int(its.min())}–{int(its.max())} it.)")
+                ax.plot(levels, sw["mlem"][metric].mean(axis=1), label=lab, **MLEM_STYLE)
             for m in g_models:
                 agg = sweep_agg(sw, m, metric)
                 if agg is not None:
@@ -819,7 +897,7 @@ def plot_noise_sweep(res, models, path, subtitle):
             tidy(ax, "Noise level" if r == len(groups) - 1 else "", label, metric if r == 0 else "")
         axes[r, -1].legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False, fontsize=9)
     # fig.suptitle(f"{res['scanner']}: mean over {sw['n_test']} test images; line = mean over seeds, "
-    #              f"band = range over seeds ({subtitle})", x=0.03, ha="left", fontsize=12)
+    # f"band = range over seeds ({subtitle})", x=0.03, ha="left", fontsize=12)
     fig.tight_layout(rect=(0.03, 0, 1, 0.97))
     row_labels(fig, axes[:, 0], [GROUPS[g] for g in groups])
     fig.savefig(path, dpi=200, bbox_inches="tight")
@@ -838,7 +916,9 @@ def write_noise_csv(res, models, path):
         if sw["mlem"] is not None:
             for metric, arr in sw["mlem"].items():
                 for j, nl in enumerate(sw["levels"]):
-                    w.writerow(["MLEM", "MLEM", "", "", "", "", f"{nl:.2f}", metric, f"{arr[j].mean():.6g}",
+                    its = sw.get("mlem_iters")
+                    lab = mlem_name(int(its[j]) if its is not None else res["mlem_iters"])
+                    w.writerow(["MLEM", lab, "", "", "", "", f"{nl:.2f}", metric, f"{arr[j].mean():.6g}",
                                 f"{arr[j].std():.6g}", arr.shape[1]])
         for m in models:
             fs = [(s, f) for s, f, _ in m["members"] if f in sw["models"]]
@@ -875,6 +955,64 @@ def metric_text(mt):
     return f"MSE {mt['MSE']:.2e}\nPSNR {mt['PSNR']:.1f} dB · SSIM {mt['SSIM']:.3f}"
 
 
+def plot_mlem_iterations(res, path):
+    """MLEM error to the true image vs iteration count (--mlem_iters auto), with the chosen count
+    marked: (a) one curve per case (Shepp-Logan, sparse, XCAT, shapes), (b) the noise sweep, one curve
+    per noise level, (c) the chosen count vs noise level."""
+    cases = [(c.get("title", k), c["mlem_curve"]) for k, c in res.get("sl_cases", {}).items()
+             if c.get("mlem_curve")]
+    if (res.get("shapes") or {}).get("mlem_curve"):
+        cases.append(("random shapes (mean)", res["shapes"]["mlem_curve"]))
+    sw = res.get("sweep") or {}
+    sweep_curves = [c for c in sw.get("mlem_curves", []) if c]
+    panels = [p for p, ok in (("cases", cases), ("sweep", sweep_curves), ("k", sweep_curves)) if ok]
+    if not panels:
+        return
+    crit = "SSIM" if any(c[1]["SSIM"] for c in cases) or any(c["SSIM"] for c in sweep_curves) else "MSE"
+
+    def series(c):
+        return (c["SSIM_iters"], c["SSIM"]) if crit == "SSIM" else (c["iters"], c["MSE"])
+
+    def norm(v):          # MSE relative to its minimum, so cases with different scales share one axis
+        v = np.asarray(v, float)
+        return v if crit == "SSIM" else v / v.min()
+
+    fig, axes = plt.subplots(1, len(panels), figsize=(4.2 * len(panels), 3.4), squeeze=False)
+    for ax, pnl in zip(axes[0], panels):
+        if pnl == "cases":
+            cols = plt.cm.viridis(np.linspace(0, 0.9, len(cases)))
+            for (name, c), col in zip(cases, cols):
+                it, v = series(c)
+                ax.plot(it, norm(v), color=col, label=f"{name} (k = {c['best']})")
+                ax.plot(c["best"], norm(v)[list(it).index(c["best"])], "o", color=col, ms=5)
+            ax.set_title("Test cases")
+        elif pnl == "sweep":
+            levels = np.asarray(sw["levels"])
+            cmap = plt.cm.cividis(np.linspace(0, 0.9, len(sweep_curves)))
+            for nl, c, col in zip(levels, sweep_curves, cmap):
+                it, v = series(c)
+                ax.plot(it, norm(v), color=col, lw=1.2, label=f"noise {nl:g}")
+                ax.plot(c["best"], norm(v)[list(it).index(c["best"])], "o", color=col, ms=4)
+            ax.set_title(f"Noise sweep (mean over {sw.get('n_test', '?')} images)")
+        else:
+            ax.plot(sw["levels"], sw["mlem_iters"], "o-", color=PALETTE["mlem"])
+            ax.set_xlabel("Noise level")
+            ax.set_ylabel("Chosen MLEM iterations")
+            ax.set_title("Chosen count per noise level")
+            ax.grid(alpha=0.3)
+            continue
+        ax.set_xlabel("MLEM iteration")
+        ax.set_ylabel("SSIM" if crit == "SSIM" else "MSE / minimum MSE")
+        if crit == "MSE":
+            ax.set_yscale("log")
+        ax.grid(alpha=0.3)
+        ax.legend(fontsize=7, frameon=False, ncol=1 if pnl == "cases" else 2)
+    fig.tight_layout()
+    fig.savefig(path, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved {path}")
+
+
 def plot_shapes(res, columns, path, subtitle):
     """Rows = test phantoms; columns = noisy sinogram, true image, MLEM, then every model of
     one seed. Same grey scale per row (0 .. true max)."""
@@ -894,7 +1032,8 @@ def plot_shapes(res, columns, path, subtitle):
                 ax.imshow(sh["inputs"][r], cmap="bone", aspect="auto")
             elif col == "True image":
                 ax.imshow(sh["truth"][r], cmap="bone", vmin=0, vmax=vmax)
-            name = f"MLEM ({res['mlem_iters']} it.)" if col == "MLEM" else names.get(col, col)
+            name = (f"MLEM ({sh.get('mlem_iters', res['mlem_iters'])} it.)" if col == "MLEM"
+                    else names.get(col, col))
             if col in ("Noisy sinogram", "True image"):
                 title = col if r == 0 else ""
             else:
@@ -940,7 +1079,7 @@ def plot_sl_case(res, case_key, columns, path, subtitle):
     if "MLEM" in case["recons"]:
         mt = case["metrics"]["MLEM"]
         show(fig.add_subplot(gs[0, 3]), case["recons"]["MLEM"],
-             f"MLEM ({res['mlem_iters']} it.)\n{metric_text(mt)}")
+             f"MLEM ({case.get('mlem_iters', res['mlem_iters'])} it.)\n{metric_text(mt)}")
     first_axes = []
     for r, (g, items) in enumerate(groups.items(), start=1):
         for c, (folder, key) in enumerate(items):
@@ -964,13 +1103,13 @@ def print_summary(res, models):
                          f"{mean:7.2f} ± {std:5.2f}" if m == "PSNR" else f"{mean:6.3f} ± {std:5.3f}")
         print(f"  {name:32s} " + "  ".join(cells) + f"  n={n}")
 
-    def table(title, values):                     # values(folder) -> {metric: float} or None
+    def table(title, values, mlem_label="MLEM"):  # values(folder) -> {metric: float} or None
         print(f"\n[{res['scanner']}, {WEIGHT_LABEL.get(res.get('weights'), '')}] {title}")
         print(f"  {'model (mean ± std over seeds)':32s} {'MSE':>21s}  {'PSNR':>15s}  {'SSIM':>14s}")
         rows = []
         mlem = values("MLEM")
         if mlem is not None:
-            rows.append(("MLEM", {m: [mlem[m]] for m in METRICS}))
+            rows.append((mlem_label, {m: [mlem[m]] for m in METRICS}))
         for m in models:
             vals = [values(f) for _, f, _ in m["members"]]
             vals = [v for v in vals if v is not None]
@@ -990,9 +1129,10 @@ def print_summary(res, models):
         def shape_val(f):
             v = sh["metrics"].get(f)
             return None if v is None else {m: float(np.mean([d[m] for d in v])) for m in METRICS}
-        table(f"random shapes, noise level {sh['noise']}, mean over {len(sh['truth'])} phantoms", shape_val)
+        table(f"random shapes, noise level {sh['noise']}, mean over {len(sh['truth'])} phantoms", shape_val,
+              mlem_name(sh.get("mlem_iters")))
     for k, case in res.get("sl_cases", {}).items():
-        table(f"{k}: {case['title']}", lambda f, case=case: case["metrics"].get(f))
+        table(f"{k}: {case['title']}", lambda f, case=case: case["metrics"].get(f), mlem_name(case.get("mlem_iters")))
 
 
 # --------------------------------------------------------------------------- #
@@ -1037,10 +1177,19 @@ if __name__ == "__main__":
     parser.add_argument("--xcat", default=None, help="XCAT test image from prepare_xcat.py (.pt)")
     parser.add_argument("--xcat_noise", type=float, default=0.5, help="Poisson noise level for --xcat")
     parser.add_argument("--num_lors", type=float, nargs="+", default=[1e4, 1e5, 2e5], help="sampled LORs for --sparse")
-    parser.add_argument("--mlem_iters", type=int, default=20, help="0 disables MLEM")
+    parser.add_argument("--mlem_iters", default="auto",
+                        help="'auto' (default): best iteration count per test case, see --mlem_max_iters / "
+                             "--mlem_criterion; a number: that fixed count everywhere; 0 disables MLEM")
+    parser.add_argument("--mlem_max_iters", type=int, default=100, help="auto: largest iteration count tried")
+    parser.add_argument("--mlem_criterion", default="MSE", choices=["MSE", "SSIM"],
+                        help="auto: pick the count with the lowest MSE (= highest PSNR) or the highest SSIM")
+    parser.add_argument("--mlem_every", type=int, default=5,
+                        help="auto with SSIM: evaluate SSIM every this many iterations (3D SSIM is slow)")
     parser.add_argument("--noise_seed", type=int, default=0, help="noise seed of the Shepp-Logan / XCAT inputs")
     parser.add_argument("--force_cpu", action="store_true")
     args = parser.parse_args()
+    if args.mlem_iters != "auto":
+        args.mlem_iters = int(args.mlem_iters)
 
     ALL_EVAL = ["noise_sweep", "shapes", "sl", "sparse", "xcat"]
     log_parts = [p for p in ("curves", "val_metrics") if getattr(args, p)]
@@ -1161,5 +1310,8 @@ if __name__ == "__main__":
                         plot_sl_case(res, key, seed_columns(models, seed, case["recons"]),
                                      os.path.join(out_dir, f"{name}_{tag}_{seed_tag(seed)}.png"), s_sub)
             print_summary(res, models)
+        if args.mlem_iters == "auto":                      # MLEM does not depend on the weights
+            plot_mlem_iterations(next(iter(res_by_kind.values())),
+                                 os.path.join(out_dir, f"mlem_iterations_{label}.png"))
 
     print(f"\nSaved figures to {out_dir}")
