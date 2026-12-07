@@ -1,0 +1,11 @@
+model,seed,frame,MSE,PSNR,SSIM,mean_ratio_to_GT,run
+MLEM,,40 min,0.000183536,37.3628,0.9464,1.0569,5 it.
+MLEM,,60 min,0.000182712,37.3823,0.9466,1.0562,5 it.
+UNet3D,100,40 min,0.000498655,33.0220,0.8948,1.5414,3d_unet3d_s100_gaps_e30
+UNet3D,100,60 min,0.00049458,33.0576,0.8947,1.5416,3d_unet3d_s100_gaps_e30
+"SG-GLM, local+shift",100,40 min,0.000539258,32.6820,0.8878,1.5740,3d_glm_shift_s100_gaps_e30
+"SG-GLM, local+shift",100,60 min,0.000538858,32.6853,0.8872,1.5764,3d_glm_shift_s100_gaps_e30
+"SG-GLM, learned",100,40 min,0.00047261,33.2550,0.8800,1.5768,3d_glm_learn_all_s100_gaps_elr20_l10_e30
+"SG-GLM, learned",100,60 min,0.000475493,33.2286,0.8797,1.5788,3d_glm_learn_all_s100_gaps_elr20_l10_e30
+"SG-UNet, local+shift",100,40 min,0.000534082,32.7239,0.8558,1.6498,3d_gunet_shift_s100_gaps_e30
+"SG-UNet, local+shift",100,60 min,0.000531169,32.7477,0.8557,1.6517,3d_gunet_shift_s100_gaps_e30

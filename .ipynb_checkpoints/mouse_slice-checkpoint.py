@@ -4,7 +4,7 @@ Simone does it in chapter_results_1.ipynb:
 
     sinogram  nibabel -> torchvision resize to (111 radial, 210 views) -> (R, V, P)   [load_miniPET_sino]
     image     slice SLICE_TO_PLOT = 17 of the (W, D, H) volume, grey scale (0, 1.5)
-    GT        data/GT.mnc via load_miniPET_img (optional, if the file exists)
+    GT        none by default (data/GT.mnc is not the matching image); --img PATH adds one
 
 --train_scan selects which trained models are used:
     MiniPET      models trained on the full 35-ring MiniPET: the whole sinogram is reconstructed
@@ -14,11 +14,19 @@ Simone does it in chapter_results_1.ipynb:
                  max ring difference 0 every plane is one ring, so plane p of the file is ring p,
                  and slice 17 of the full volume is slice 17 - start of the slab.
 
+MLEM: a fixed --mlem_iters iterations (default 20); 0 = no MLEM panel.
+
+Layout (--cols 3): top row = reference slot (empty unless --img), MLEM, then the models labelled
+and ordered as in the other reconstruction figures (UNet3D | SG-GLM local+shift, SG-GLM learned,
+SG-UNet local+shift on the second row). One figure per training seed.
+
 Usage (from the project root):
     python mouse_slice.py --train_scan MiniPET
+    python mouse_slice.py --train_scan MiniPET --seed 100
     python mouse_slice.py --train_scan MiniPETSlab --slab_rings 12
-    python mouse_slice.py --train_scan MiniPET --img data/GT.mnc --weights best
+    python mouse_slice.py --train_scan MiniPET --weights best
     python mouse_slice.py --train_scan MiniPET --fill_gaps        # gaps masked + filled (no gap streaks)
+    python mouse_slice.py --train_scan MiniPET --mlem_iters 30    # another MLEM count
 """
 import argparse
 import os
@@ -40,7 +48,8 @@ from loguru import logger
 
 sys.path.append(os.getcwd())
 
-from analysis_lpd import find_runs, load_states          # your analysis script (analyze_lpd.py renamed)
+from analysis_lpd import (all_seeds, find_runs, group_models, load_states, seed_columns, seed_tag,
+                          set_labels)
 from lpd_training import build_model
 from utils.scanners import MiniPETScanner, MiniPETSlabScanner
 
@@ -98,16 +107,18 @@ def graph_norm_of(name):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--sino", default="sino40min.sino.mnc")
-    p.add_argument("--img", default="data/GT.mnc", help="reference image (skipped if the file is missing)")
+    p.add_argument("--img", default=None, help="reference image to show first (default: none)")
     p.add_argument("--train_scan", default="MiniPETSlab", choices=["MiniPET", "MiniPETSlab"],
                    help="scanner the models were trained on")
     p.add_argument("--slab_rings", type=int, default=12, help="rings of the MiniPETSlab (MiniPETSlab only)")
     p.add_argument("--slice", type=int, default=17, help="slice of the full 35-ring volume to show (Simone: 17)")
     p.add_argument("--weights", default="final", choices=["final", "best"])
-    p.add_argument("--only", nargs="*", default=None, help="run folder names to include")
-    p.add_argument("--mlem_iters", type=int, default=30, help="0 = no MLEM panel")
+    p.add_argument("--seeds", "--seed", dest="seeds", type=int, nargs="+", default=None,
+                   help="training seed(s); one figure per seed (default: all seeds found)")
+    p.add_argument("--only", nargs="*", default=None, help="models: folder names or names without _s<seed>")
+    p.add_argument("--mlem_iters", type=int, default=20, help="MLEM iterations; 0 = no MLEM panel")
     p.add_argument("--clim", type=float, default=1.5, help="grey-scale max (Simone: 1.5 for the mouse)")
-    p.add_argument("--cols", type=int, default=4)
+    p.add_argument("--cols", type=int, default=3)
     p.add_argument("--fill_gaps", action="store_true",
                    help="mask the detector-module gaps in MLEM and fill them with A x_MLEM for the "
                         "networks (default: Simone's pipeline, gaps passed in as zeros)")
@@ -145,29 +156,36 @@ if __name__ == "__main__":
     out_dir = os.path.join(root, "analysis")
     os.makedirs(out_dir, exist_ok=True)
 
-    panels = []                                                             # (title, 2D image)
-    if args.img and os.path.exists(args.img):
-        gt = load_miniPET_img(device, args.img)
-        panels.append(("Ground truth", gt[:, args.slice, :].cpu().numpy()))
-    else:
-        print(f"No reference image at {args.img}: skipped")
+    head = []                                                               # (title, 2D image): reference, MLEM
+    ref = None                                         # first panel; left empty until the right GT exists
+    if args.img:
+        if os.path.exists(args.img):
+            ref = ("Reference", load_miniPET_img(device, args.img)[:, args.slice, :].cpu().numpy())
+        else:
+            print(f"No reference image at {args.img}: left empty")
+    head.append(ref)
 
+    # ---------------- MLEM, fixed number of iterations (also the gap filler with --fill_gaps)
     net_in = sino
     if args.mlem_iters > 0 or args.fill_gaps:
-        rec = mlem(scan.proj, sino, max(args.mlem_iters, 30), mask)
+        rec = mlem(scan.proj, sino, max(args.mlem_iters, 30) if args.fill_gaps else args.mlem_iters, mask)
         if args.mlem_iters > 0:
-            panels.append((f"MLEM ({args.mlem_iters} it.{', gaps masked' if mask is not None else ''})",
-                           rec[:, s, :].cpu().numpy()))
+            shown = rec if not args.fill_gaps or args.mlem_iters >= 30 else mlem(scan.proj, sino, args.mlem_iters, mask)
+            head.append((f"MLEM ({args.mlem_iters} it.{', gaps masked' if mask is not None else ''})",
+                         shown[:, s, :].cpu().numpy()))
         if mask is not None:                                                # complete, consistent input
             net_in = torch.where(mask, sino.clamp_min(0), scan.proj(rec))
 
     # ---------------- every trained model
-    runs = find_runs(root, args.only)
+    runs = find_runs(root, args.only, None if args.seeds is None else set(args.seeds))
     if not runs:
-        sys.exit(f"No experiment folders found in {root}")
+        sys.exit(f"No experiment folders found in {root}" + (f" for seeds {args.seeds}" if args.seeds else ""))
+    models = group_models(runs)
+    set_labels(models)                                                      # readable names, as in the other figures
+    seeds = all_seeds(models)
     states = load_states(runs, args.weights)
     norm_value = float(scan.proj.norm(xp, str(device))) ** 2
-    volumes = {}
+    volumes, slices = {}, {}
     for name, exp, _ in runs:
         if name not in states:
             continue
@@ -177,23 +195,35 @@ if __name__ == "__main__":
         with torch.no_grad():
             out = model(net_in[None, None].float())[0]                       # (W, k, H)
         volumes[name] = out.cpu().numpy()
-        panels.append((name, volumes[name][:, s, :]))
+        slices[name] = volumes[name][:, s, :]
         print(f"  {name}: done")
         del model
-        torch.cuda.empty_cache()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
     np.savez(os.path.join(out_dir, f"mouse_{label}{'_filled' if args.fill_gaps else ''}_volumes.npz"), **volumes)
 
-    # ---------------- figure, as Simone's plot_images: one slice per panel, clim (0, clim)
-    cols = min(args.cols, len(panels))
-    rows = int(np.ceil(len(panels) / cols))
-    fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 3.5 * rows), squeeze=False)
-    for ax, (title, img) in zip(axes.ravel(), panels):
-        ax.imshow(img, cmap="bone", vmin=0, vmax=args.clim)
-        ax.set_title(title, fontsize=10)
-    for ax in axes.ravel():
-        ax.axis("off")
-    fig.tight_layout()
-    path = os.path.join(out_dir, f"mouse_slice{args.slice}_{label}{'_filled' if args.fill_gaps else ''}.png")
-    fig.savefig(path, dpi=200, bbox_inches="tight")
-    print(f"Saved {path}")
+    # ---------------- figures, as Simone's plot_images: one slice per panel, clim (0, clim); one per seed
+    for seed in seeds:
+        cols_seed = seed_columns(models, seed, slices)                      # [(folder, label, exp)], plot order
+        if not cols_seed:
+            continue
+        # top row: reference slot (empty without --img), MLEM, first model; then the rest in plot order
+        panels = head + [(lab, slices[folder]) for folder, lab, _ in cols_seed]
+        cols = min(args.cols, len(panels))
+        rows = int(np.ceil(len(panels) / cols))
+        fig, axes = plt.subplots(rows, cols, figsize=(3.2 * cols, 3.5 * rows), squeeze=False)
+        for ax, panel in zip(axes.ravel(), panels):
+            if panel is None:                                               # empty reference slot
+                continue
+            title, img = panel
+            ax.imshow(img, cmap="bone", vmin=0, vmax=args.clim)
+            ax.set_title(title, fontsize=10)
+        for ax in axes.ravel():
+            ax.axis("off")
+        fig.tight_layout()
+        path = os.path.join(out_dir, f"mouse_slice{args.slice}_{label}{'_filled' if args.fill_gaps else ''}"
+                                     f"_{args.weights}_{seed_tag(seed)}.png")
+        fig.savefig(path, dpi=200, bbox_inches="tight")
+        plt.close(fig)
+        print(f"Saved {path}")

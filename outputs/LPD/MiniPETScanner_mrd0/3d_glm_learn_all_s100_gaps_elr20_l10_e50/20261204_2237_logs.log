@@ -1,0 +1,288 @@
+2026-12-04 22:37:18 | INFO | Saving logs to outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_gaps_elr20_l10/20261204_2237_logs.log...
+2026-12-04 22:37:18 | INFO | Experiment Experiment(name='3d_glm_learn_all', primal='UNet3D', dual='GLM', graph_mode='learned', axial='shift', glm_hidden=32, learn_graph='grid', angular_range=8, plane_dz_pitch=3.0, plane_threshold=0.05, plane_min_frac=0.5, diag_views=0, long_range_deg=(45, 90), long_range_kinds=('K', 'plain'), edge_l1=0) | epochs 50 | images 500 | device cuda
+2026-12-04 22:37:19 | INFO | Wrap check (best should be ~adjacent_views): {'best_shift': 2, 'best': 0.401, 'adjacent_views': 0.398, 'by_shift': {-4: 4.603, -3: 3.847, -2: 3.083, -1: 2.336, 0: 1.581, 1: 0.882, 2: 0.401, 3: 0.882, 4: 1.581}}
+2026-12-04 22:37:19 | INFO | plane candidates [grid]: |dz| <= 3 pitches (3.53 mm): 97 plane pairs
+2026-12-04 22:37:19 | INFO | long-range edges: views [52, 105] apart (44.6 deg, 90.0 deg), kinds K+plain
+2026-12-04 22:37:19 | INFO | learned graph: 15 edge types, initial weight 0.1089
+2026-12-04 22:37:19 | INFO | SinoGraph[learned(views<=±8, 97 plane pairs, diag<=±0, long-range [52, 105] K+plain)]: 210 views x 35 planes = 7350 nodes, 202440 edges (9800 wrap, flip_shift=2), in-degree 25-28, weights 1.000-1.000, 15 learned edge types
+2026-12-04 22:37:19 | INFO | Parameters - primal 19,262,979 | dual 111,184 | total 19,374,163
+2026-12-04 22:37:19 | INFO | Fine-tuning from outputs/LPD/MiniPETScanner_mrd0/3d_glm_learn_all_s100_elr20_l10/20261116_1644_final_weights.pt
+2026-12-04 22:37:19 | INFO | Gaps in 50% of training samples, all validation samples (40.9% of bins)
+2026-12-04 22:37:19 | INFO | Edge weights frozen (45 parameters)
+2026-12-04 22:47:16 | INFO | Epoch 1/50 - train 1.510e-03 | val 2.048e-03 | PSNR 26.87 | SSIM 0.777 | VRAM: 0.30 GB | peak 21.41 GB (reserved 22.96 GB)
+2026-12-04 22:47:17 | INFO | Shepp-Logan loss: 0.005145
+2026-12-04 22:47:18 | INFO | Shepp-Logan loss with gaps = 0.015170
+2026-12-04 22:47:18 | INFO | Learned edge weights at epoch 1:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-04 22:57:29 | INFO | Epoch 2/50 - train 1.082e-03 | val 1.545e-03 | PSNR 28.03 | SSIM 0.835 | VRAM: 0.30 GB | peak 21.41 GB (reserved 22.96 GB)
+2026-12-04 23:07:58 | INFO | Epoch 3/50 - train 9.005e-04 | val 1.267e-03 | PSNR 28.76 | SSIM 0.862 | VRAM: 0.30 GB | peak 21.41 GB (reserved 22.96 GB)
+2026-12-04 23:18:30 | INFO | Epoch 4/50 - train 7.839e-04 | val 1.049e-03 | PSNR 29.55 | SSIM 0.882 | VRAM: 0.30 GB | peak 21.41 GB (reserved 22.96 GB)
+2026-12-04 23:28:59 | INFO | Epoch 5/50 - train 7.337e-04 | val 9.481e-04 | PSNR 29.98 | SSIM 0.898 | VRAM: 0.30 GB | peak 21.41 GB (reserved 22.96 GB)
+2026-12-04 23:39:28 | INFO | Epoch 6/50 - train 7.127e-04 | val 8.798e-04 | PSNR 30.21 | SSIM 0.896 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-04 23:39:29 | INFO | Shepp-Logan loss: 0.005944
+2026-12-04 23:39:30 | INFO | Shepp-Logan loss with gaps = 0.011074
+2026-12-04 23:39:31 | INFO | Learned edge weights at epoch 6:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-04 23:50:00 | INFO | Epoch 7/50 - train 6.526e-04 | val 8.528e-04 | PSNR 30.35 | SSIM 0.909 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:00:31 | INFO | Epoch 8/50 - train 6.813e-04 | val 8.355e-04 | PSNR 30.49 | SSIM 0.907 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:11:00 | INFO | Epoch 9/50 - train 6.601e-04 | val 8.052e-04 | PSNR 30.59 | SSIM 0.887 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:21:30 | INFO | Epoch 10/50 - train 6.368e-04 | val 7.748e-04 | PSNR 30.77 | SSIM 0.923 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:32:02 | INFO | Epoch 11/50 - train 6.515e-04 | val 7.384e-04 | PSNR 30.95 | SSIM 0.922 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:32:03 | INFO | Shepp-Logan loss: 0.006737
+2026-12-05 00:32:04 | INFO | Shepp-Logan loss with gaps = 0.011214
+2026-12-05 00:32:04 | INFO | Learned edge weights at epoch 11:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 00:42:34 | INFO | Epoch 12/50 - train 6.286e-04 | val 7.378e-04 | PSNR 30.94 | SSIM 0.925 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 00:53:06 | INFO | Epoch 13/50 - train 6.196e-04 | val 1.101e-03 | PSNR 29.13 | SSIM 0.503 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:03:37 | INFO | Epoch 14/50 - train 7.415e-04 | val 7.816e-04 | PSNR 30.73 | SSIM 0.874 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:14:08 | INFO | Epoch 15/50 - train 6.038e-04 | val 7.073e-04 | PSNR 31.13 | SSIM 0.932 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:24:40 | INFO | Epoch 16/50 - train 5.997e-04 | val 6.958e-04 | PSNR 31.18 | SSIM 0.935 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:24:40 | INFO | Shepp-Logan loss: 0.007103
+2026-12-05 01:24:41 | INFO | Shepp-Logan loss with gaps = 0.011725
+2026-12-05 01:24:42 | INFO | Learned edge weights at epoch 16:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 01:35:12 | INFO | Epoch 17/50 - train 5.736e-04 | val 6.909e-04 | PSNR 31.24 | SSIM 0.933 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:45:45 | INFO | Epoch 18/50 - train 5.655e-04 | val 6.805e-04 | PSNR 31.28 | SSIM 0.931 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 01:56:19 | INFO | Epoch 19/50 - train 5.780e-04 | val 7.167e-04 | PSNR 31.07 | SSIM 0.839 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:06:50 | INFO | Epoch 20/50 - train 5.835e-04 | val 6.846e-04 | PSNR 31.26 | SSIM 0.932 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:17:22 | INFO | Epoch 21/50 - train 5.456e-04 | val 6.636e-04 | PSNR 31.37 | SSIM 0.937 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:17:23 | INFO | Shepp-Logan loss: 0.006910
+2026-12-05 02:17:24 | INFO | Shepp-Logan loss with gaps = 0.010492
+2026-12-05 02:17:24 | INFO | Learned edge weights at epoch 21:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 02:27:55 | INFO | Epoch 22/50 - train 5.150e-04 | val 6.599e-04 | PSNR 31.41 | SSIM 0.933 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:38:25 | INFO | Epoch 23/50 - train 5.593e-04 | val 6.471e-04 | PSNR 31.50 | SSIM 0.939 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:48:56 | INFO | Epoch 24/50 - train 6.353e-04 | val 6.557e-04 | PSNR 31.40 | SSIM 0.927 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 02:59:27 | INFO | Epoch 25/50 - train 5.512e-04 | val 6.455e-04 | PSNR 31.50 | SSIM 0.937 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 03:09:59 | INFO | Epoch 26/50 - train 5.692e-04 | val 6.901e-04 | PSNR 31.22 | SSIM 0.934 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 03:10:00 | INFO | Shepp-Logan loss: 0.007284
+2026-12-05 03:10:01 | INFO | Shepp-Logan loss with gaps = 0.011551
+2026-12-05 03:10:01 | INFO | Learned edge weights at epoch 26:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 03:20:32 | INFO | Epoch 27/50 - train 5.488e-04 | val 6.363e-04 | PSNR 31.52 | SSIM 0.938 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 03:31:03 | INFO | Epoch 28/50 - train 5.143e-04 | val 6.247e-04 | PSNR 31.63 | SSIM 0.942 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 03:41:36 | INFO | Epoch 29/50 - train 5.390e-04 | val 6.372e-04 | PSNR 31.56 | SSIM 0.936 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 03:52:08 | INFO | Epoch 30/50 - train 5.221e-04 | val 6.166e-04 | PSNR 31.68 | SSIM 0.942 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:02:39 | INFO | Epoch 31/50 - train 5.354e-04 | val 6.195e-04 | PSNR 31.66 | SSIM 0.942 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:02:40 | INFO | Shepp-Logan loss: 0.006519
+2026-12-05 04:02:41 | INFO | Shepp-Logan loss with gaps = 0.010502
+2026-12-05 04:02:41 | INFO | Learned edge weights at epoch 31:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 04:13:12 | INFO | Epoch 32/50 - train 5.238e-04 | val 6.223e-04 | PSNR 31.59 | SSIM 0.939 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:23:43 | INFO | Epoch 33/50 - train 5.195e-04 | val 6.150e-04 | PSNR 31.68 | SSIM 0.940 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:34:16 | INFO | Epoch 34/50 - train 5.202e-04 | val 6.179e-04 | PSNR 31.65 | SSIM 0.941 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:44:47 | INFO | Epoch 35/50 - train 5.224e-04 | val 5.988e-04 | PSNR 31.79 | SSIM 0.944 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:55:18 | INFO | Epoch 36/50 - train 4.979e-04 | val 6.003e-04 | PSNR 31.78 | SSIM 0.945 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 04:55:18 | INFO | Shepp-Logan loss: 0.006539
+2026-12-05 04:55:19 | INFO | Shepp-Logan loss with gaps = 0.010298
+2026-12-05 04:55:20 | INFO | Learned edge weights at epoch 36:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 05:05:51 | INFO | Epoch 37/50 - train 5.107e-04 | val 6.072e-04 | PSNR 31.75 | SSIM 0.943 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 05:16:23 | INFO | Epoch 38/50 - train 5.264e-04 | val 5.939e-04 | PSNR 31.83 | SSIM 0.936 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 05:26:57 | INFO | Epoch 39/50 - train 5.037e-04 | val 5.932e-04 | PSNR 31.85 | SSIM 0.944 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 05:37:31 | INFO | Epoch 40/50 - train 5.083e-04 | val 5.885e-04 | PSNR 31.86 | SSIM 0.941 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 05:48:05 | INFO | Epoch 41/50 - train 5.027e-04 | val 5.869e-04 | PSNR 31.88 | SSIM 0.943 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 05:48:06 | INFO | Shepp-Logan loss: 0.005493
+2026-12-05 05:48:07 | INFO | Shepp-Logan loss with gaps = 0.009454
+2026-12-05 05:48:08 | INFO | Learned edge weights at epoch 41:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 05:58:39 | INFO | Epoch 42/50 - train 5.035e-04 | val 5.841e-04 | PSNR 31.92 | SSIM 0.945 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 06:09:12 | INFO | Epoch 43/50 - train 5.020e-04 | val 5.840e-04 | PSNR 31.91 | SSIM 0.944 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 06:19:45 | INFO | Epoch 44/50 - train 5.151e-04 | val 5.819e-04 | PSNR 31.92 | SSIM 0.945 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 06:30:16 | INFO | Epoch 45/50 - train 4.834e-04 | val 5.797e-04 | PSNR 31.94 | SSIM 0.946 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 06:40:49 | INFO | Epoch 46/50 - train 4.918e-04 | val 5.804e-04 | PSNR 31.93 | SSIM 0.947 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 06:40:49 | INFO | Shepp-Logan loss: 0.006019
+2026-12-05 06:40:50 | INFO | Shepp-Logan loss with gaps = 0.009773
+2026-12-05 06:40:51 | INFO | Learned edge weights at epoch 46:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 06:51:23 | INFO | Epoch 47/50 - train 4.792e-04 | val 5.790e-04 | PSNR 31.94 | SSIM 0.947 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 07:01:56 | INFO | Epoch 48/50 - train 4.935e-04 | val 5.787e-04 | PSNR 31.95 | SSIM 0.947 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 07:12:31 | INFO | Epoch 49/50 - train 5.001e-04 | val 5.784e-04 | PSNR 31.95 | SSIM 0.947 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 07:23:06 | INFO | Epoch 50/50 - train 4.768e-04 | val 5.783e-04 | PSNR 31.95 | SSIM 0.947 | VRAM: 0.30 GB | peak 21.41 GB (reserved 23.05 GB)
+2026-12-05 07:23:07 | INFO | Shepp-Logan loss: 0.005868
+2026-12-05 07:23:07 | INFO | Shepp-Logan loss with gaps = 0.009675
+2026-12-05 07:23:08 | INFO | Learned edge weights at epoch 50:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 07:23:10 | INFO | Final learned edge weights:
+         edge type |   iter 0   iter 1   iter 2
+       ('view', 1) |   1.0760  15.2501   0.4875
+       ('view', 2) |   0.0050   1.3149   0.3987
+       ('view', 3) |   0.0005   0.0584   0.2712
+       ('view', 4) |   0.0003   0.0340   0.1376
+       ('view', 5) |   0.0002   0.0169   0.0746
+       ('view', 6) |   0.0002   0.0110   0.0444
+       ('view', 7) |   0.0002   0.0078   0.0286
+       ('view', 8) |   0.0003   0.0060   0.0185
+    ('view_K', 52) |   0.0084   0.0067   0.0445
+  ('view_far', 52) |   0.0065   0.0095   0.0224
+   ('view_K', 105) |   0.0077   0.0312   0.0886
+ ('view_far', 105) |   0.0035   0.0064   0.0288
+   ('plane', 1, 1) |   0.5302   0.0806   0.6873
+   ('plane', 2, 2) |   0.0064   0.0050   0.0482
+   ('plane', 3, 3) |   0.0070   0.0116   0.0141
+2026-12-05 07:23:10 | INFO | Done. Best val loss 5.783e-04
